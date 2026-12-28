@@ -62,7 +62,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
 }
 pub fn pill_height(st: &State) -> f32 {
     match st.pill() {
-        Pill::Toast => 62.0,
+        Pill::Toast | Pill::Consent => 62.0,
         _ => PILL_H,
     }
 }
@@ -111,6 +111,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
     let w = |s: &'static str| Some((tr(s).to_string(), Act::Toggle(What::Widget(i))));
     match i {
         Island::Pill => Some(match st.pill() {
+            Pill::Consent => (tr("Windows is waiting for your permission").into(), Act::Consent(st.consent?)),
             Pill::Toast => {
                 let t = st.toast.as_ref()?;
                 (
@@ -555,6 +556,18 @@ pub fn shot_place(st: &State) -> Option<Rect> {
 fn pill(f: &mut Flow, st: &State) {
     let c = f.c;
     match st.pill() {
+        Pill::Consent => {
+            f.gap(16.0);
+            f.icon(g::SHIELD, 17.0, c.warn);
+            f.gap(12.0);
+            let (title, sub) = (tr("Waiting for your permission"), tr("Click to open the prompt"));
+            let w = f.sh.measure(&title, 13.5, 600, None).0.max(f.sh.measure(&sub, 12.5, 400, None).0).clamp(150.0, 330.0).ceil() + 2.0;
+            f.add(w, |ui, r| {
+                ui.text(&title, rect(r.x, 11.0, r.w, 20.0), 13.5, 600, c.text);
+                ui.text(&sub, rect(r.x, 31.0, r.w, 18.0), 12.5, 400, c.dim);
+            });
+            f.gap(16.0);
+        }
         Pill::Idle => {
             f.gap(18.0);
             f.add(8.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent));

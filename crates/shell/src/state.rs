@@ -171,6 +171,8 @@ pub enum Act {
     EndTask(String),
     EndProcess(u32),
     Window(isize),
+    /// Open the waiting administrator prompt.
+    Consent(isize),
     ShowDesktop,
     CloseWindow(isize),
     Media(os::media::Cmd),
@@ -332,6 +334,8 @@ pub struct Shot {
 /// What the pill is showing while closed; the first that applies.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pill {
+    /// Windows waits for an answer to an administrator prompt.
+    Consent,
     /// Agents that wait or work, when there is nothing else to tell.
     Agents,
     Volume,
@@ -396,6 +400,8 @@ pub struct State {
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
+    /// The minimized window of a UAC request waiting in the background.
+    pub consent: Option<isize>,
     pub tray: Vec<os::tray::Icon>,
 
     pub weather: Option<Weather>,
@@ -482,6 +488,7 @@ impl State {
             code: None,
             shot: None,
             volume_until: None,
+            consent: None,
             tray: vec![],
             weather: None,
             towns: vec![],
@@ -595,7 +602,9 @@ impl State {
         let now = Instant::now();
         let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
-        if self.volume_until.is_some_and(|t| t > now) {
+        if self.consent.is_some() {
+            Pill::Consent
+        } else if self.volume_until.is_some_and(|t| t > now) {
             Pill::Volume
         } else if shot.is_some() && shot > toast {
             // Of these two whichever came last.

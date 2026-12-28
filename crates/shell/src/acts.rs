@@ -128,6 +128,10 @@ impl App {
                 self.close(false);
                 wins::activate(h);
             }
+            Act::Consent(h) => {
+                self.close(false);
+                wins::activate(h);
+            }
             Act::ShowDesktop => self.show_desktop(),
             Act::CloseWindow(h) => {
                 wins::close(h);
