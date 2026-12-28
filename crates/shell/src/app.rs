@@ -1437,7 +1437,11 @@ impl App {
             self.close(!self.soft);
         }
         if let Some(p) = &self.passing {
-            if let Some(h) = self.st.wins.iter().find(|w| !w.minimized && !p.known.contains(&w.hwnd)).map(|w| w.hwnd) {
+            // A UAC request asked for in the background arrives minimized, waiting to be opened.
+            // It is part of what was started, so it gets the keyboard like a new window would.
+            let h = self.st.wins.iter().find(|w| w.minimized && wins::is_consent(w.hwnd)).map(|w| w.hwnd)
+                .or_else(|| self.st.wins.iter().find(|w| !w.minimized && !p.known.contains(&w.hwnd)).map(|w| w.hwnd));
+            if let Some(h) = h {
                 self.pass_to(h);
             }
         }

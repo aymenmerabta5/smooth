@@ -201,12 +201,20 @@ pub fn pid(h: HWND) -> u32 {
 pub fn exists(h: isize) -> bool {
     unsafe { IsWindow(Some(hwnd(h))).as_bool() }
 }
+/// The window consent.exe waits in, minimized, when elevation is asked for in the background.
+pub fn is_consent(h: isize) -> bool {
+    let w = hwnd(h);
+    unsafe { IsIconic(w).as_bool() && class(w) == "Credential Dialog Xaml Host" }
+}
 pub fn activate(h: isize) {
     unsafe {
         let w = hwnd(h);
         // Windows refuses this for programs that run as administrator, but lets us switch to them,
-        // which brings them back as well.
+        // which brings them back as well. A window of a still higher program — the minimized UAC
+        // request of consent.exe, which runs as SYSTEM — takes neither: only the command of its
+        // own menu, posted as the taskbar posts it, brings the prompt up.
         if IsIconic(w).as_bool() && !ShowWindowAsync(w, SW_RESTORE).as_bool() {
+            let _ = PostMessageW(Some(w), WM_SYSCOMMAND, WPARAM(SC_RESTORE as usize), LPARAM(0));
             crate::util::foreground(w);
             SwitchToThisWindow(w, true);
         }

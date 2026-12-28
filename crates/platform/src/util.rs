@@ -249,7 +249,16 @@ pub fn open(target: &str) -> bool {
 pub fn run(target: &str, args: &str, admin: bool) -> bool {
     let dir = std::path::Path::new(target).parent().filter(|p| p.is_dir()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     unsafe {
-        let r = ShellExecuteW(None, if admin { w!("runas") } else { w!("open") }, &HSTRING::from(target), &HSTRING::from(args), &HSTRING::from(dir), SW_SHOWNORMAL);
+        // Without our foreground window as the owner, Windows takes an elevation for a background
+        // request even while we have the keyboard: the prompt then waits minimized on a taskbar
+        // button, on the taskbar this program replaces.
+        let owner = admin.then(|| {
+            let fg = GetForegroundWindow();
+            let mut pid = 0;
+            GetWindowThreadProcessId(fg, Some(&mut pid));
+            (!fg.is_invalid() && pid == GetCurrentProcessId()).then_some(fg)
+        }).flatten();
+        let r = ShellExecuteW(owner, if admin { w!("runas") } else { w!("open") }, &HSTRING::from(target), &HSTRING::from(args), &HSTRING::from(dir), SW_SHOWNORMAL);
         r.0 as isize > 32
     }
 }
