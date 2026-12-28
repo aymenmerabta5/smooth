@@ -412,10 +412,11 @@ impl App {
                     0
                 };
                 match util::cycle_layout_on(target) {
-                    // The ask is posted, so reading back now could still name the old one.
+                    // The ask is posted, so show what was asked for at once and check it soon.
                     Some(name) => self.st.layout = name,
                     None => (self.st.layout, self.st.layout_many) = util::layout_now(),
                 }
+                self.after(Tick::Look, 120);
                 self.dirty |= topic::CLOCK;
             }
             Act::Claude(to) => {

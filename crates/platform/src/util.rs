@@ -162,14 +162,17 @@ fn language_name(id: u16) -> String {
     text(&name)
 }
 /// The thread that has the keyboard, or ours when none does.
+/// `GetWindowThreadProcessId` returns the thread; its out parameter is the process.
 fn foreground_thread() -> u32 {
     unsafe {
         let fg = GetForegroundWindow();
-        let mut thread = 0;
         if !fg.is_invalid() {
-            GetWindowThreadProcessId(fg, Some(&mut thread));
+            let thread = GetWindowThreadProcessId(fg, None);
+            if thread != 0 {
+                return thread;
+            }
         }
-        if thread == 0 { GetCurrentThreadId() } else { thread }
+        GetCurrentThreadId()
     }
 }
 
@@ -213,17 +216,18 @@ pub fn cycle_layout_on(h: isize) -> Option<String> {
         if target.is_invalid() {
             return None;
         }
-        let mut thread = 0;
-        GetWindowThreadProcessId(target, Some(&mut thread));
-        if thread == 0 {
-            thread = foreground_thread();
-        }
+        let thread = match GetWindowThreadProcessId(target, None) {
+            0 => foreground_thread(),
+            t => t,
+        };
         let cur = GetKeyboardLayout(thread);
-        let at = all[..n].iter().position(|b| b.0 == cur.0).unwrap_or(0);
-        let next = all[(at + 1) % n];
+        let next = match all[..n].iter().position(|b| b.0 == cur.0) {
+            Some(at) => all[(at + 1) % n],
+            None => all[0],
+        };
         // Posted to the window, never sent: a busy target must not hold up the interface
         // thread, and a thread message is dropped by pumps that only dispatch window messages.
-        PostMessageW(Some(target), WM_INPUTLANGCHANGEREQUEST, WPARAM(cur.0 as usize), LPARAM(next.0 as isize)).is_ok().then(|| language_name(next.0 as usize as u16))
+        PostMessageW(Some(target), WM_INPUTLANGCHANGEREQUEST, WPARAM(0), LPARAM(next.0 as isize)).is_ok().then(|| language_name(next.0 as usize as u16))
     }
 }
 
