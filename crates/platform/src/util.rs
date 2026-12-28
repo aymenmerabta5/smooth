@@ -161,6 +161,28 @@ fn language_name(id: u16) -> String {
     unsafe { windows::Win32::Globalization::LCIDToLocaleName(id as u32, Some(&mut name), 0) };
     text(&name)
 }
+/// The keyboard language in use right now, and whether there is another to switch to.
+pub fn layout_now() -> (String, bool) {
+    unsafe {
+        let mut all = [windows::Win32::UI::Input::KeyboardAndMouse::HKL::default(); 32];
+        let n = GetKeyboardLayoutList(Some(&mut all)).max(0) as usize;
+        (language_name(GetKeyboardLayout(0).0 as usize as u16), n > 1)
+    }
+}
+/// Switch to the next keyboard language. `false` when there is only one.
+pub fn cycle_layout() -> bool {
+    unsafe {
+        let mut all = [windows::Win32::UI::Input::KeyboardAndMouse::HKL::default(); 32];
+        let n = GetKeyboardLayoutList(Some(&mut all)).max(0) as usize;
+        if n < 2 {
+            return false;
+        }
+        let cur = GetKeyboardLayout(0);
+        let at = all[..n].iter().position(|h| h.0 == cur.0).unwrap_or(0);
+        ActivateKeyboardLayout(all[(at + 1) % n], KLF_ACTIVATE).is_ok()
+    }
+}
+
 /// The languages of the keyboards the user can switch between.
 pub fn typed_languages() -> Vec<String> {
     let mut all = [windows::Win32::UI::Input::KeyboardAndMouse::HKL::default(); 32];

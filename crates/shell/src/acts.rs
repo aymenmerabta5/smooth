@@ -400,6 +400,11 @@ impl App {
                     post(std::fs::write(&file, util::diagnostics()).ok().map(|()| file));
                 });
             }
+            Act::NextLayout => {
+                util::cycle_layout();
+                (self.st.layout, self.st.layout_many) = util::layout_now();
+                self.dirty |= topic::CLOCK;
+            }
             Act::Claude(to) => {
                 let done = if to == Claude::Code { crate::install::claude_setup() } else { crate::install::claude_undo() };
                 match &done {

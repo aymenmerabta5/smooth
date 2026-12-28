@@ -610,6 +610,12 @@ impl App {
             }
             Tick::Haul => self.haul(),
             Tick::Look => {
+                // The keyboard language can change anywhere else (Win+Space included).
+                let (layout, many) = util::layout_now();
+                if layout != self.st.layout || many != self.st.layout_many {
+                    (self.st.layout, self.st.layout_many) = (layout, many);
+                    self.dirty |= topic::CLOCK;
+                }
                 self.look_around();
                 self.after(Tick::Look, 2000);
             }

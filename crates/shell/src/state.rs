@@ -229,6 +229,8 @@ pub enum Act {
     Autostart(bool),
     /// Save the diagnostics file.
     Diagnostics,
+    /// Switch to the next keyboard language.
+    NextLayout,
     Claude(Claude),
     /// Ask for a new version now.
     LookForUpdate,
@@ -442,12 +444,16 @@ pub struct State {
     pub main: isize,
     pub claude_ready: bool,
     pub autostart: bool,
+    /// The keyboard language in use, and whether there is another.
+    pub layout: String,
+    pub layout_many: bool,
 }
 
 impl State {
     pub fn new(cfg: Config, look: os::util::SystemLook) -> State {
         let accent = smooth_core::color::rgb(0x7aa2f7);
         let now = os::util::local_now();
+        let (layout, layout_many) = os::util::layout_now();
         State {
             pal: Palette::new(true, accent, cfg.look.tint),
             cfg,
@@ -523,6 +529,8 @@ impl State {
             main: 0,
             claude_ready: false,
             autostart: false,
+            layout,
+            layout_many,
         }
     }
     pub fn today(&self) -> Date {

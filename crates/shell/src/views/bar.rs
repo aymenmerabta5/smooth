@@ -311,6 +311,12 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.sized(&smooth_core::i18n::percent(b.percent), "88%", 12.5, 400, c.dim);
                 }
             });
+            if st.layout_many {
+                let full = st.layout.clone();
+                chunk(f, tr("Keyboard language"), full.clone(), Act::NextLayout, &mut |f| {
+                    f.text(&short_layout(&full), 13.0, 600, c.dim);
+                });
+            }
             let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
             chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
                 f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
@@ -743,6 +749,13 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(18.0);
         }
     }
+}
+
+/// `en-US` → `EN`, for the keyboard language on the bar.
+fn short_layout(full: &str) -> String {
+    let head = full.split('-').next().unwrap_or(full);
+    let head = if head.len() >= 2 { &head[..2] } else { head };
+    head.to_uppercase()
 }
 
 /// `482913` → `482 913`.
