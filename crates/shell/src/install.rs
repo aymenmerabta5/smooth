@@ -115,8 +115,10 @@ pub fn install_at(folder: Option<&str>) -> Done {
     }
     if from != to {
         // Installing is the moment to make Windows start this copy: an entry that only updates
-        // an existing one leaves a first install with no autostart at all.
+        // an existing one leaves a first install with no autostart at all. The entry must name
+        // the copy that was just installed, not the program that installed it.
         set_autostart(true)?;
+        util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{path}\""))?;
         Command::new(&to).spawn().map_err(wrong)?;
     } else if util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some() {
         // Already the installed copy: keep an existing entry pointing at it, without
