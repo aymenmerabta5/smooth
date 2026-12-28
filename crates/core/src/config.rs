@@ -475,6 +475,10 @@ impl Config {
         let text = toml::to_string_pretty(self).map_err(std::io::Error::other)?;
         crate::store::write_atomic(path, text.as_bytes())
     }
+    /// The settings as they would be saved, for showing or reporting without writing them.
+    pub fn to_text(&self) -> String {
+        toml::to_string_pretty(self).unwrap_or_default()
+    }
 }
 
 #[cfg(test)]

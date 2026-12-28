@@ -124,13 +124,15 @@ impl App {
                     self.say(tr("Windows did not allow it"), "");
                 }
             }
-            Act::Window(h) => {
+            Act::Window(h) | Act::Consent(h) => {
                 self.close(false);
-                wins::activate(h);
-            }
-            Act::Consent(h) => {
-                self.close(false);
-                wins::activate(h);
+                if wins::exists(h) {
+                    wins::activate(h);
+                }
+                if self.st.consent == Some(h) && !wins::is_consent(h) {
+                    self.st.consent = None;
+                    self.dirty |= topic::PILL;
+                }
             }
             Act::ShowDesktop => self.show_desktop(),
             Act::CloseWindow(h) => {
@@ -389,18 +391,14 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Act::Diagnostics => {
-                let home = std::env::var_os("USERPROFILE").map(std::path::PathBuf::from).unwrap_or_else(util::data_dir);
-                let folder = home.join("Desktop");
-                let folder = if std::fs::create_dir_all(&folder).is_ok() { folder } else { util::data_dir() };
-                let file = folder.join("Smooth-diagnostics.txt");
-                match std::fs::write(&file, util::diagnostics()) {
-                    Ok(()) => {
-                        let path = file.to_string_lossy().into_owned();
-                        self.copy(&path);
-                        self.say(tr("Diagnostics saved"), &path);
-                    }
-                    Err(_) => self.say(tr("That did not work"), tr("Diagnostics")),
-                }
+                let post = self.link.post(jobs::Msg::Diagnostics);
+                util::thread("diagnostics", move || {
+                    let home = std::env::var_os("USERPROFILE").map(std::path::PathBuf::from).unwrap_or_else(util::data_dir);
+                    let folder = home.join("Desktop");
+                    let folder = if std::fs::create_dir_all(&folder).is_ok() { folder } else { util::data_dir() };
+                    let file = folder.join("Smooth-diagnostics.txt");
+                    post(std::fs::write(&file, util::diagnostics()).ok().map(|()| file));
+                });
             }
             Act::Claude(to) => {
                 let done = if to == Claude::Code { crate::install::claude_setup() } else { crate::install::claude_undo() };

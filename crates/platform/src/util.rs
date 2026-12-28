@@ -268,7 +268,8 @@ pub fn run(target: &str, args: &str, admin: bool) -> bool {
         r.0 as isize > 32
     }
 }
-/// Whether this process runs as administrator.
+/// Whether this process runs as administrator. Unlike `wins::elevated`, unknown does not count:
+/// there a wrong yes only keeps the old launch behavior, while that one guards the clipboard.
 pub fn elevated() -> bool {
     use windows::Win32::Security::*;
     unsafe {
@@ -284,6 +285,7 @@ pub fn elevated() -> bool {
 /// Start a program with the rights of the desktop shell instead of ours. Only sound when we run
 /// higher than it does: an elevated Smooth must not hand its elevation to every program it opens.
 fn run_plain(target: &str, args: &str, dir: &str) -> bool {
+    use std::os::windows::ffi::OsStrExt;
     use windows::Win32::Security::*;
     unsafe {
         let mut pid = 0;
@@ -303,22 +305,24 @@ fn run_plain(target: &str, args: &str, dir: &str) -> bool {
             return false;
         }
         let _ = CloseHandle(tok);
-        // Down to the shell's rights, whatever they may be today.
-        let mut len = 0u32;
-        if CreateWellKnownSid(WinMediumLabelSid, None, None, &mut len).is_err() {
+        // Down to the shell's rights, whatever they may be today. The label and its SID share one
+        // allocation, the SID right behind the struct, as token buffers are laid out.
+        let mut sid = vec![0u32; 17]; // SECURITY_MAX_SID_SIZE bytes, word-aligned
+        let sid_src = PSID(sid.as_mut_ptr() as *mut _);
+        let mut sid_len = (sid.len() * 4) as u32;
+        if CreateWellKnownSid(WinMediumLabelSid, None, Some(sid_src), &mut sid_len).is_err() {
             let _ = CloseHandle(dup);
             return false;
         }
-        let mut sid = vec![0u8; len as usize];
-        let sid_ptr = PSID(sid.as_mut_ptr() as *mut _);
-        if CreateWellKnownSid(WinMediumLabelSid, None, Some(sid_ptr), &mut len).is_err() {
-            let _ = CloseHandle(dup);
-            return false;
-        }
+        let head = size_of::<TOKEN_MANDATORY_LABEL>();
+        let total = head + sid_len as usize;
+        let mut buf = vec![0usize; total.div_ceil(8)];
+        let base = buf.as_mut_ptr() as *mut u8;
         // SE_GROUP_INTEGRITY_ENABLED, as an integrity label carries.
-        let label = TOKEN_MANDATORY_LABEL { Label: SID_AND_ATTRIBUTES { Sid: sid_ptr, Attributes: 0x20 } };
-        let size = size_of::<TOKEN_MANDATORY_LABEL>() as u32 + GetLengthSid(sid_ptr);
-        if SetTokenInformation(dup, TokenIntegrityLevel, &label as *const _ as _, size).is_err() {
+        let label = TOKEN_MANDATORY_LABEL { Label: SID_AND_ATTRIBUTES { Sid: PSID(base.add(head) as *mut _), Attributes: 0x20 } };
+        std::ptr::write(base as *mut TOKEN_MANDATORY_LABEL, label);
+        std::ptr::copy_nonoverlapping(sid.as_ptr() as *const u8, base.add(head), sid_len as usize);
+        if SetTokenInformation(dup, TokenIntegrityLevel, base as *const _, total as u32).is_err() {
             let _ = CloseHandle(dup);
             return false;
         }
@@ -326,7 +330,9 @@ fn run_plain(target: &str, args: &str, dir: &str) -> bool {
         let mut cmd: Vec<u16> = line.encode_utf16().chain([0]).collect();
         let mut env: Vec<u16> = vec![];
         for (k, v) in std::env::vars_os() {
-            env.extend(format!("{}={}", k.to_string_lossy(), v.to_string_lossy()).encode_utf16());
+            env.extend(k.as_os_str().encode_wide());
+            env.push('=' as u16);
+            env.extend(v.as_os_str().encode_wide());
             env.push(0);
         }
         env.push(0);
@@ -334,7 +340,7 @@ fn run_plain(target: &str, args: &str, dir: &str) -> bool {
         let si = STARTUPINFOW { cb: size_of::<STARTUPINFOW>() as u32, ..Default::default() };
         let mut pi = PROCESS_INFORMATION::default();
         let at = if dir.is_empty() { PCWSTR::null() } else { PCWSTR(cwd.as_ptr()) };
-        let done = CreateProcessAsUserW(Some(dup), PCWSTR::null(), Some(PWSTR(cmd.as_mut_ptr())), None, None, false, CREATE_UNICODE_ENVIRONMENT, Some(env.as_ptr() as _), at, &si, &mut pi).is_ok();
+        let done = CreateProcessAsUserW(Some(dup), PCWSTR::null(), Some(PWSTR(cmd.as_mut_ptr())), None, None, false, CREATE_UNICODE_ENVIRONMENT | CREATE_BREAKAWAY_FROM_JOB, Some(env.as_ptr() as _), at, &si, &mut pi).is_ok();
         if done {
             let _ = CloseHandle(pi.hProcess);
             let _ = CloseHandle(pi.hThread);
@@ -431,25 +437,21 @@ pub fn diagnostics() -> String {
     out.push_str(&format!("taskbar hidden by Smooth: {}\n", crate::taskbar::hidden()));
     out.push_str(&format!("start with Windows: {}\n", reg_text(HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", smooth_core::APP).unwrap_or_else(|| "(not set)".into())));
     out.push_str(&format!("screens: {}\n", monitors().iter().map(|m| format!("{} {}x{} @{:.2}x{}", m.name, m.w, m.h, m.scale, if m.primary { ", main" } else { "" })).collect::<Vec<_>>().join("; ")));
-    let redacted = |line: &str| {
-        let low = line.to_lowercase();
-        if ["token", "secret", "password", "calendars"].iter().any(|k| low.contains(k)) {
-            match line.split_once('=') {
-                Some((k, _)) => format!("{k}= <redacted>"),
-                None => "<redacted>".into(),
-            }
-        } else {
-            line.to_string()
-        }
-    };
-    if let Ok(cfg) = std::fs::read_to_string(dir.join("config.toml")) {
-        out.push_str("\n--- config.toml (secrets redacted) ---\n");
-        out.push_str(&cfg.lines().map(redacted).collect::<Vec<_>>().join("\n"));
-        out.push('\n');
-    }
+    // By field, not by line: arrays spill over many lines in TOML, secrets included.
+    let mut cfg = smooth_core::config::Config::load(&dir.join("config.toml"));
+    cfg.feeds.calendars.clear();
+    cfg.ai.sources.clear();
+    cfg.ai.accounts.clear();
+    cfg.feeds.github.clear();
+    cfg.weather.town = None;
+    cfg.general.name.clear();
+    out.push_str("\n--- config.toml (private fields cleared) ---\n");
+    out.push_str(&cfg.to_text());
+    out.push('\n');
     if let Ok(crash) = std::fs::read_to_string(dir.join("crash.txt")) {
         out.push_str("\n--- crash.txt ---\n");
-        let tail: String = crash.chars().skip(crash.len().saturating_sub(4000)).collect();
+        let all: Vec<char> = crash.chars().collect();
+        let tail: String = all.iter().skip(all.len().saturating_sub(4000)).collect();
         out.push_str(&tail);
         out.push('\n');
     }

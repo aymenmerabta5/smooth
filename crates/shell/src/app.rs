@@ -987,9 +987,8 @@ impl App {
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
             Msg::Windows(wins::Change::Foreground) => {
                 self.tray_foreground(false);
-                if self.game {
-                    self.after(Tick::Windows, 40);
-                }
+                // A waiting prompt answered or gone changes what the pill shows.
+                self.after(Tick::Windows, 40);
             }
             Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
             Msg::Windows(wins::Change::Bubble(h)) => {
@@ -1169,6 +1168,12 @@ impl App {
             Msg::ChosenIcon(id, path) => self.set(move |c| {
                 c.bar.icons.insert(id.clone(), path.clone());
             }),
+            Msg::Diagnostics(Some(p)) => {
+                let path = p.to_string_lossy().into_owned();
+                self.copy(&path);
+                self.say(tr("Diagnostics saved"), &path);
+            }
+            Msg::Diagnostics(None) => self.say(tr("That did not work"), tr("Diagnostics")),
             Msg::Picked(p) => self.picked(p),
         }
     }

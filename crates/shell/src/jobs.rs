@@ -69,6 +69,8 @@ pub enum Msg {
     ChosenIcon(String, String),
     /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),
+    /// The diagnostics file, once saved; `None` when saving failed.
+    Diagnostics(Option<std::path::PathBuf>),
 }
 
 /// A way back to the interface's thread, which it wakes up.

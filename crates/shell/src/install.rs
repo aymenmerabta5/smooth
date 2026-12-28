@@ -43,8 +43,12 @@ pub fn repair_autostart() {
         return;
     }
     let Some(v) = util::reg_text(HKEY_CURRENT_USER, RUN, APP) else { return };
-    let old = v.trim_matches('"');
-    if old != cur.display().to_string() && !Path::new(old).exists() {
+    let old = v.trim();
+    let old = if let Some(rest) = old.strip_prefix('"') { rest.split('"').next().unwrap_or(rest) } else { old.split_whitespace().next().unwrap_or(old) };
+    if old.contains('%') {
+        return; // An environment-string entry cannot be checked this way.
+    }
+    if old != cur.display().to_string() && !Path::new(old).is_file() {
         let _ = util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"", cur.display()));
     }
 }
@@ -112,6 +116,10 @@ pub fn install() -> Done {
         // an existing one leaves a first install with no autostart at all.
         set_autostart(true)?;
         Command::new(&to).spawn().map_err(wrong)?;
+    } else if util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some() {
+        // Already the installed copy: keep an existing entry pointing at it, without
+        // turning on an autostart the user switched off.
+        let _ = util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{path}\""));
     }
     Ok(())
 }
