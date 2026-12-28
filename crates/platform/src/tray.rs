@@ -3,7 +3,8 @@
 use crate::image::{self, Pixels};
 use crate::util::{hwnd, id, text};
 use crate::Post;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
@@ -74,7 +75,7 @@ pub enum Event {
 }
 
 /// One request to add, change or remove an icon, as it travels between processes.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct Request {
     what: u32,
     hwnd: isize,
@@ -196,6 +197,14 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
         }
         _ => Some(false),
     }
+}
+
+/// A program that was running before us sent its icon to Explorer, and may later only change
+/// it. Such a change can say all there is to know, and then the icon is taken over. The program
+/// still hears that we did not know it, so that it may add the icon again in the proper way.
+fn adopt(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixels>) -> bool {
+    let all = NIF_MESSAGE.0 | NIF_ICON.0;
+    r.what == MODIFY && r.hwnd != 0 && r.flags & all == all && apply(list, &Request { what: ADD, ..r.clone() }, image, drop) == Some(true)
 }
 
 /// On TaskbarCreated some programs (e.g. Proton VPN) delete their icon before adding it
@@ -401,6 +410,60 @@ unsafe fn lend_tasks(h: HWND) -> isize {
 }
 
 const RAISE: usize = 1;
+const ASK: usize = 2;
+/// Not every program listens at the first call, above all while Windows is still starting.
+/// Seconds between the calls; after the last one it is quiet.
+const PAUSES: [u32; 5] = [2, 4, 8, 16, 30];
+thread_local!(static ASKED: Cell<usize> = const { Cell::new(0) });
+
+/// Wait for the next call, if there is one.
+unsafe fn ask_later(h: HWND) {
+    let n = ASKED.replace(ASKED.get() + 1);
+    match PAUSES.get(n) {
+        Some(s) => {
+            let _ = SetTimer(Some(h), ASK, s * 1000, None);
+        }
+        None => {
+            let _ = KillTimer(Some(h), ASK);
+        }
+    }
+}
+
+unsafe extern "system" fn collect(h: HWND, l: LPARAM) -> BOOL {
+    unsafe { (*(l.0 as *mut Vec<HWND>)).push(h) };
+    true.into()
+}
+
+/// Ask programs that have no icon here to send theirs again. Those that have one are left
+/// alone: some would add a second.
+unsafe fn ask_missing() {
+    unsafe {
+        let mut windows: Vec<HWND> = vec![];
+        let _ = EnumWindows(Some(collect), LPARAM(&mut windows as *mut _ as isize));
+        // Many programs keep their icon in a window that only takes messages. No broadcast reaches those.
+        let mut after = None;
+        while let Ok(h) = FindWindowExW(Some(HWND_MESSAGE), after, None, None) {
+            windows.push(h);
+            after = Some(h);
+            // The order can change while we walk through it.
+            if windows.len() > 20_000 {
+                break;
+            }
+        }
+        let mut skip: HashSet<u32> = HOST.with_borrow(|host| host.iter().flat_map(|x| &x.icons).map(owner_pid).collect());
+        skip.insert(std::process::id());
+        skip.extend(explorer().map(crate::wins::pid));
+        let created = RegisterWindowMessageW(w!("TaskbarCreated"));
+        let mut asked: HashSet<u32> = HashSet::new();
+        for h in windows {
+            let pid = crate::wins::pid(h);
+            if pid != 0 && !skip.contains(&pid) && asked.insert(pid) {
+                // Posted, so a program that hangs cannot hold us up.
+                let _ = PostMessageW(Some(h), created, WPARAM(0), LPARAM(0));
+            }
+        }
+    }
+}
 
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
@@ -430,7 +493,13 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                                 events.push((host.post.clone(), Event::Icons(host.icons.clone())));
                             }
                         }
-                        None => ok = LRESULT(0),
+                        None => {
+                            ok = LRESULT(0);
+                            // Explorer agreed to the change, so the icon is real.
+                            if through.0 != 0 && adopt(&mut host.icons, &r, |i| image::from_hicon(HICON(i as _))) {
+                                events.push((host.post.clone(), Event::Icons(host.icons.clone())));
+                            }
+                        }
                     }
                     if r.what <= MODIFY && r.flags & NIF_INFO.0 != 0 && !r.info.is_empty() {
                         events.push((host.post.clone(), Event::Balloon { hwnd: r.hwnd, title: r.title.clone(), body: r.info.clone() }));
@@ -440,6 +509,11 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     p(e);
                 }
                 ok
+            }
+            WM_TIMER if w.0 == ASK => {
+                ask_missing();
+                ask_later(h);
+                LRESULT(0)
             }
             WM_TIMER => {
                 let bar = lend_tasks(h);
@@ -505,6 +579,7 @@ pub fn start(post: Post<Event>) {
         let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         WINDOW.store(id(h), Relaxed);
         SetTimer(Some(h), RAISE, 2000, None);
+        SetTimer(Some(h), ASK, 2000, None);
         let _ = SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW(w!("TaskbarCreated")), WPARAM(0), LPARAM(0));
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).as_bool() {
@@ -617,6 +692,16 @@ mod tests {
         assert_eq!(go(&mut l, wire(MODIFY, 7, 4, "Zażółć")), Some(false), "same tip, nothing to redraw");
         assert_eq!(go(&mut l, wire(DELETE, 7, 0, "")), Some(true));
         assert!(l.is_empty());
+    }
+    #[test]
+    fn a_change_from_before_us_is_adopted() {
+        let mut l = vec![];
+        let r = parse(&wire(MODIFY, 7, 3, "x")).unwrap();
+        assert!(adopt(&mut l, &r, |_| None), "a change naming message and icon is the icon");
+        assert_eq!(l.len(), 1);
+        let mut l = vec![];
+        let r = parse(&wire(MODIFY, 7, 2, "x")).unwrap();
+        assert!(!adopt(&mut l, &r, |_| None), "without the message it is not enough");
     }
     /// As Proton VPN does it: the window comes with the icon and is left out afterwards.
     #[test]
