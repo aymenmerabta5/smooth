@@ -1078,7 +1078,7 @@ impl App {
             Key::Switch(back) => {
                 if self.st.switch.is_empty() {
                     self.windows();
-                    self.switch_all = self.st.wins.iter().map(|w| w.hwnd).collect();
+                    self.switch_all = self.st.wins.iter().map(|w| w.hwnd).filter(|h| wins::on_current_desktop(*h)).collect();
                     self.st.switch = self.switch_all.clone();
                     self.st.selected = 0;
                     self.st.drafts.remove(&Field::Filter);

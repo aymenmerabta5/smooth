@@ -1421,7 +1421,7 @@ impl App {
             });
             owner.insert(w.hwnd, id);
         }
-        let pairs: Vec<(isize, String)> = list.iter().map(|w| (w.hwnd, owner[&w.hwnd].clone())).collect();
+        let pairs: Vec<(isize, String)> = list.iter().filter(|w| !w.topmost).map(|w| (w.hwnd, owner[&w.hwnd].clone())).collect();
         let pins = st.pins().to_vec();
         if st.cfg.bar.pins.is_none() && self.pins_were != pins {
             // The taskbar's pins arrive after the first look at the windows, and again with better ids. An arrangement

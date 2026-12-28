@@ -32,6 +32,8 @@ pub struct Win {
     pub pid: u32,
     pub minimized: bool,
     pub monitor: isize,
+    /// Not a taskbar window: included only because it is always on top, for Alt+Tab.
+    pub topmost: bool,
 }
 
 #[derive(Clone)]
@@ -96,6 +98,36 @@ fn on_taskbar(h: HWND) -> bool {
     }
 }
 
+/// Would Alt+Tab show it, though the taskbar would not? Always-on-top windows that are neither
+/// tools nor click-through overlays: owned dialogs of such programs stay reachable.
+fn alt_tab_only(h: HWND) -> bool {
+    unsafe {
+        if !IsWindowVisible(h).as_bool() || cloaked(h) || pid(h) == GetCurrentProcessId() {
+            return false;
+        }
+        let ex = WINDOW_EX_STYLE(GetWindowLongW(h, GWL_EXSTYLE) as u32);
+        if click_through(ex) || ex.contains(WS_EX_TOOLWINDOW) || ex.contains(WS_EX_NOACTIVATE) || !ex.contains(WS_EX_TOPMOST) {
+            return false;
+        }
+        !matches!(class(h).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "SmoothShell")
+    }
+}
+
+/// Whether the window is on the virtual desktop that is showing. Windows before virtual
+/// desktops (or any failure) count as yes. Call only from the interface thread, whose COM
+/// apartment owns the cached manager.
+pub fn on_current_desktop(h: isize) -> bool {
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
+    use windows::Win32::UI::Shell::{IVirtualDesktopManager, VirtualDesktopManager};
+    thread_local!(static MGR: std::cell::RefCell<Option<IVirtualDesktopManager>> = const { std::cell::RefCell::new(None) });
+    MGR.with_borrow_mut(|mgr| {
+        if mgr.is_none() {
+            *mgr = unsafe { CoCreateInstance(&VirtualDesktopManager, None, CLSCTX_INPROC_SERVER).ok() };
+        }
+        mgr.as_ref().and_then(|m| unsafe { m.IsWindowOnCurrentVirtualDesktop(hwnd(h)).ok() }).map(|b| b.as_bool()).unwrap_or(true)
+    })
+}
+
 fn window_aumid(h: HWND) -> Option<String> {
     unsafe {
         let s: IPropertyStore = SHGetPropertyStoreForWindow(h).ok()?;
@@ -141,15 +173,21 @@ impl Lister {
         let mut owners = self.owners.borrow_mut();
         let out: Vec<Win> = all
             .into_iter()
-            .filter(|h| on_taskbar(*h))
             .filter_map(|h| {
+                let topmost = if on_taskbar(h) {
+                    false
+                } else if alt_tab_only(h) {
+                    true
+                } else {
+                    return None;
+                };
                 let t = title(id(h));
                 if t.is_empty() {
                     return None;
                 }
                 let o = owners.entry(id(h)).or_insert_with(|| owner_of(h)).clone();
                 let monitor = unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST).0 as isize };
-                Some(Win { hwnd: id(h), title: t, aumid: o.aumid, exe: o.exe, pid: o.pid, minimized: unsafe { IsIconic(h).as_bool() }, monitor })
+                Some(Win { hwnd: id(h), title: t, aumid: o.aumid, exe: o.exe, pid: o.pid, minimized: unsafe { IsIconic(h).as_bool() }, monitor, topmost })
             })
             .collect();
         let live: std::collections::HashSet<isize> = out.iter().map(|w| w.hwnd).collect();
