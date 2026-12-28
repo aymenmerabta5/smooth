@@ -85,14 +85,16 @@ fn stop(file: &Path) -> Done {
     Err(wrong(tr("Smooth is still running")))
 }
 
-/// Copy this program to the user's programs, with a shortcut and an entry in Installed apps.
-pub fn install() -> Done {
+/// Copy this program to the user's programs (or the folder given), with a shortcut and an
+/// entry in Installed apps.
+pub fn install_at(folder: Option<&str>) -> Done {
     // Shortcuts are written by a COM object.
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
-    let (from, to) = (exe(), home().join("smooth.exe"));
+    let folder = folder.map(PathBuf::from).unwrap_or_else(home);
+    let (from, to) = (exe(), folder.join("smooth.exe"));
     if from != to {
         stop(&to)?;
-        std::fs::create_dir_all(home()).map_err(wrong)?;
+        std::fs::create_dir_all(&folder).map_err(wrong)?;
         std::fs::copy(&from, &to).map_err(wrong)?;
     }
     let path = to.to_string_lossy();
@@ -103,7 +105,7 @@ pub fn install() -> Done {
         ("DisplayVersion", env!("CARGO_PKG_VERSION")),
         ("Publisher", env!("CARGO_PKG_AUTHORS")),
         ("DisplayIcon", &path),
-        ("InstallLocation", &home().to_string_lossy()),
+        ("InstallLocation", &folder.to_string_lossy()),
         ("UninstallString", &format!("\"{path}\" --uninstall")),
     ] {
         util::reg_set_text(HKEY_CURRENT_USER, REMOVE, k, v)?;
