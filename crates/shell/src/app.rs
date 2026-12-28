@@ -192,6 +192,8 @@ pub struct App {
     pub soft: bool,
     /// Whose keyboard it was before a panel took it.
     pub before: isize,
+    /// The last window of another program that had the keyboard.
+    pub last_app: isize,
     active: bool,
     tray_menu: Option<TrayMenu>,
     passing: Option<Passing>,
@@ -307,6 +309,7 @@ impl App {
             focus_name: String::new(),
             soft: false,
             before: 0,
+            last_app: 0,
             passing: None,
             active: false,
             tray_menu: None,
@@ -613,7 +616,7 @@ impl App {
                 // The keyboard language can change anywhere else (Win+Space included). Ours
                 // does not count: while a panel is open the chip keeps the other program's.
                 let fg = wins::foreground();
-                if fg == 0 || wins::pid(util::hwnd(fg)) != std::process::id() {
+                if fg != 0 && wins::pid(util::hwnd(fg)) != std::process::id() {
                     let (layout, many) = util::layout_now();
                     if layout != self.st.layout || many != self.st.layout_many {
                         (self.st.layout, self.st.layout_many) = (layout, many);
@@ -918,6 +921,7 @@ impl App {
         if self.screens.iter().any(|s| s.input == h) || h == 0 {
             return;
         }
+        self.last_app = h;
         if self.st.active != h {
             self.screen_time();
             self.st.active = h;

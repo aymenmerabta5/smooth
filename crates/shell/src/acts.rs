@@ -403,9 +403,19 @@ impl App {
             Act::NextLayout => {
                 // While a panel has the keyboard, the layout that matters is the one of the
                 // window that had it before the panel.
-                let target = if self.shown.panel.is_some() || self.shown.menu.is_some() { self.before } else { 0 };
-                util::cycle_layout_on(target);
-                (self.st.layout, self.st.layout_many) = util::layout_now();
+                let fg = wins::foreground();
+                let target = if self.shown.panel.is_some() || self.shown.menu.is_some() {
+                    self.before
+                } else if fg != 0 && wins::pid(util::hwnd(fg)) == std::process::id() {
+                    self.last_app
+                } else {
+                    0
+                };
+                match util::cycle_layout_on(target) {
+                    // The ask is posted, so reading back now could still name the old one.
+                    Some(name) => self.st.layout = name,
+                    None => (self.st.layout, self.st.layout_many) = util::layout_now(),
+                }
                 self.dirty |= topic::CLOCK;
             }
             Act::Claude(to) => {

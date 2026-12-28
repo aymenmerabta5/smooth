@@ -182,26 +182,48 @@ pub fn layout_now() -> (String, bool) {
         (language_name(GetKeyboardLayout(foreground_thread()).0 as usize as u16), n > 1)
     }
 }
-/// Switch to the next keyboard language: ask the given window's thread to install it, the way
-/// Win+Space does (the foreground thread when `h` is 0 or gone). `false` when there is only one.
-pub fn cycle_layout_on(h: isize) -> bool {
+/// Switch to the next keyboard language: ask the given window to install it, the way Win+Space
+/// does (the foreground window when `h` is 0, gone, or ours). The new language's name when it
+/// was asked for, `None` when there is only one or the ask could not be delivered. Sent to the
+/// window, not posted to its thread: pumps that rename thread messages (Chromium's, for one)
+/// drop a posted `WM_INPUTLANGCHANGEREQUEST` on the floor.
+pub fn cycle_layout_on(h: isize) -> Option<String> {
     unsafe {
         let mut all = [windows::Win32::UI::Input::KeyboardAndMouse::HKL::default(); 32];
         let n = GetKeyboardLayoutList(Some(&mut all)).max(0) as usize;
         if n < 2 {
-            return false;
+            return None;
         }
-        let thread = if h != 0 && IsWindow(Some(hwnd(h))).as_bool() {
-            let mut t = 0;
-            GetWindowThreadProcessId(hwnd(h), Some(&mut t));
-            if t != 0 { t } else { foreground_thread() }
-        } else {
-            foreground_thread()
+        let own = GetCurrentProcessId();
+        let owner_pid = |w: HWND| {
+            let mut p = 0;
+            if !w.is_invalid() {
+                GetWindowThreadProcessId(w, Some(&mut p));
+            }
+            p
         };
+        let given = (h != 0 && IsWindow(Some(hwnd(h))).as_bool()).then(|| hwnd(h));
+        let fg = GetForegroundWindow();
+        let target = match (given, (!fg.is_invalid() && owner_pid(fg) != own).then_some(fg)) {
+            (Some(g), _) if owner_pid(g) != own => g,
+            (_, Some(f)) => f,
+            (Some(g), None) => g,
+            (None, None) => fg,
+        };
+        if target.is_invalid() {
+            return None;
+        }
+        let mut thread = 0;
+        GetWindowThreadProcessId(target, Some(&mut thread));
+        if thread == 0 {
+            thread = foreground_thread();
+        }
         let cur = GetKeyboardLayout(thread);
-        let at = all[..n].iter().position(|h| h.0 == cur.0).unwrap_or(0);
+        let at = all[..n].iter().position(|b| b.0 == cur.0).unwrap_or(0);
         let next = all[(at + 1) % n];
-        PostThreadMessageW(thread, WM_INPUTLANGCHANGEREQUEST, WPARAM(cur.0 as usize), LPARAM(next.0 as isize)).is_ok() || ActivateKeyboardLayout(next, KLF_ACTIVATE).is_ok()
+        // Posted to the window, never sent: a busy target must not hold up the interface
+        // thread, and a thread message is dropped by pumps that only dispatch window messages.
+        PostMessageW(Some(target), WM_INPUTLANGCHANGEREQUEST, WPARAM(cur.0 as usize), LPARAM(next.0 as isize)).is_ok().then(|| language_name(next.0 as usize as u16))
     }
 }
 

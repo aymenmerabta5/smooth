@@ -135,7 +135,7 @@ pub fn install_at(folder: Option<&str>) -> Done {
 /// names it, else the usual place.
 fn installed() -> PathBuf {
     let me = exe();
-    if util::reg_text(HKEY_CURRENT_USER, REMOVE, "DisplayIcon").is_some_and(|v| v == me.display().to_string()) {
+    if util::reg_text(HKEY_CURRENT_USER, REMOVE, "DisplayIcon").is_some_and(|v| Path::new(&v) == me.as_path()) {
         me
     } else {
         home().join("smooth.exe")
