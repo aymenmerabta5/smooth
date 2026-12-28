@@ -388,6 +388,20 @@ impl App {
                 self.st.autostart = crate::install::autostart();
                 self.dirty |= topic::VIEW;
             }
+            Act::Diagnostics => {
+                let home = std::env::var_os("USERPROFILE").map(std::path::PathBuf::from).unwrap_or_else(util::data_dir);
+                let folder = home.join("Desktop");
+                let folder = if std::fs::create_dir_all(&folder).is_ok() { folder } else { util::data_dir() };
+                let file = folder.join("Smooth-diagnostics.txt");
+                match std::fs::write(&file, util::diagnostics()) {
+                    Ok(()) => {
+                        let path = file.to_string_lossy().into_owned();
+                        self.copy(&path);
+                        self.say(tr("Diagnostics saved"), &path);
+                    }
+                    Err(_) => self.say(tr("That did not work"), tr("Diagnostics")),
+                }
+            }
             Act::Claude(to) => {
                 let done = if to == Claude::Code { crate::install::claude_setup() } else { crate::install::claude_undo() };
                 match &done {

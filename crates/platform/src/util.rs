@@ -418,6 +418,49 @@ pub fn user_name() -> String {
     std::env::var("USERNAME").unwrap_or_default()
 }
 
+/// One text file to attach to a bug report: versions, settings with secrets kept out, and the
+/// last crash if there was one. Window titles are left out on purpose.
+pub fn diagnostics() -> String {
+    let dir = data_dir();
+    let mut out = String::new();
+    out.push_str(&format!("{} {} diagnostics\n", smooth_core::APP, env!("CARGO_PKG_VERSION")));
+    out.push_str(&format!("generated (unix): {}\nexecutable: {}\ndata folder: {}\n", now(), std::env::current_exe().map_or_else(|_| "?".into(), |p| p.display().to_string()), dir.display()));
+    let nt = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+    out.push_str(&format!("windows: {} (build {})\n", reg_text(HKEY_LOCAL_MACHINE, nt, "ProductName").unwrap_or_default(), reg_text(HKEY_LOCAL_MACHINE, nt, "CurrentBuildNumber").unwrap_or_default()));
+    out.push_str(&format!("elevated: {}, architecture: {}\n", elevated(), std::env::consts::ARCH));
+    out.push_str(&format!("taskbar hidden by Smooth: {}\n", crate::taskbar::hidden()));
+    out.push_str(&format!("start with Windows: {}\n", reg_text(HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", smooth_core::APP).unwrap_or_else(|| "(not set)".into())));
+    out.push_str(&format!("screens: {}\n", monitors().iter().map(|m| format!("{} {}x{} @{:.2}x{}", m.name, m.w, m.h, m.scale, if m.primary { ", main" } else { "" })).collect::<Vec<_>>().join("; ")));
+    let redacted = |line: &str| {
+        let low = line.to_lowercase();
+        if ["token", "secret", "password", "calendars"].iter().any(|k| low.contains(k)) {
+            match line.split_once('=') {
+                Some((k, _)) => format!("{k}= <redacted>"),
+                None => "<redacted>".into(),
+            }
+        } else {
+            line.to_string()
+        }
+    };
+    if let Ok(cfg) = std::fs::read_to_string(dir.join("config.toml")) {
+        out.push_str("\n--- config.toml (secrets redacted) ---\n");
+        out.push_str(&cfg.lines().map(redacted).collect::<Vec<_>>().join("\n"));
+        out.push('\n');
+    }
+    if let Ok(crash) = std::fs::read_to_string(dir.join("crash.txt")) {
+        out.push_str("\n--- crash.txt ---\n");
+        let tail: String = crash.chars().skip(crash.len().saturating_sub(4000)).collect();
+        out.push_str(&tail);
+        out.push('\n');
+    }
+    if let Ok(rd) = std::fs::read_dir(&dir) {
+        let mut files: Vec<String> = rd.flatten().filter_map(|e| Some(format!("{} ({} bytes)", e.file_name().to_string_lossy(), e.metadata().ok()?.len()))).collect();
+        files.sort();
+        out.push_str(&format!("\ndata folder files: {}\n", files.join(", ")));
+    }
+    out
+}
+
 pub mod session {
     //! Lock, sleep, sign out, restart, shut down.
     use windows::core::*;

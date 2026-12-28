@@ -227,6 +227,8 @@ pub enum Act {
     Town(Town),
     Set(Change),
     Autostart(bool),
+    /// Save the diagnostics file.
+    Diagnostics,
     Claude(Claude),
     /// Ask for a new version now.
     LookForUpdate,
