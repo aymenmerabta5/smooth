@@ -754,8 +754,7 @@ fn pill(f: &mut Flow, st: &State) {
 /// `en-US` → `EN`, for the keyboard language on the bar.
 fn short_layout(full: &str) -> String {
     let head = full.split('-').next().unwrap_or(full);
-    let head = if head.len() >= 2 { &head[..2] } else { head };
-    head.to_uppercase()
+    head.chars().take(2).collect::<String>().to_uppercase()
 }
 
 /// `482913` → `482 913`.

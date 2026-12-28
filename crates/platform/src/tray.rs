@@ -450,14 +450,16 @@ unsafe fn ask_missing() {
                 break;
             }
         }
-        let mut skip: HashSet<u32> = HOST.with_borrow(|host| host.iter().flat_map(|x| &x.icons).map(owner_pid).collect());
+        // Only owners of icons that can be shown count as asked already: an adopted icon
+        // without a picture must not spare its program from being asked again.
+        let mut skip: HashSet<u32> = HOST.with_borrow(|host| host.iter().flat_map(|x| &x.icons).filter(|i| i.image.is_some()).map(owner_pid).collect());
         skip.insert(std::process::id());
         skip.extend(explorer().map(crate::wins::pid));
         let created = RegisterWindowMessageW(w!("TaskbarCreated"));
-        let mut asked: HashSet<u32> = HashSet::new();
         for h in windows {
             let pid = crate::wins::pid(h);
-            if pid != 0 && !skip.contains(&pid) && asked.insert(pid) {
+            // Every window, not one per program: some only listen in a message-only window.
+            if pid != 0 && !skip.contains(&pid) {
                 // Posted, so a program that hangs cannot hold us up.
                 let _ = PostMessageW(Some(h), created, WPARAM(0), LPARAM(0));
             }

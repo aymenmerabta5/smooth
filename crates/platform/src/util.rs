@@ -161,15 +161,29 @@ fn language_name(id: u16) -> String {
     unsafe { windows::Win32::Globalization::LCIDToLocaleName(id as u32, Some(&mut name), 0) };
     text(&name)
 }
-/// The keyboard language in use right now, and whether there is another to switch to.
+/// The thread that has the keyboard, or ours when none does.
+fn foreground_thread() -> u32 {
+    unsafe {
+        let fg = GetForegroundWindow();
+        let mut thread = 0;
+        if !fg.is_invalid() {
+            GetWindowThreadProcessId(fg, Some(&mut thread));
+        }
+        if thread == 0 { GetCurrentThreadId() } else { thread }
+    }
+}
+
+/// The keyboard language in use right now, and whether there is another to switch to. Layouts
+/// belong to threads, so this is the foreground thread's, not ours.
 pub fn layout_now() -> (String, bool) {
     unsafe {
         let mut all = [windows::Win32::UI::Input::KeyboardAndMouse::HKL::default(); 32];
         let n = GetKeyboardLayoutList(Some(&mut all)).max(0) as usize;
-        (language_name(GetKeyboardLayout(0).0 as usize as u16), n > 1)
+        (language_name(GetKeyboardLayout(foreground_thread()).0 as usize as u16), n > 1)
     }
 }
-/// Switch to the next keyboard language. `false` when there is only one.
+/// Switch to the next keyboard language: ask the foreground thread to install it, the way
+/// Win+Space does. `false` when there is only one.
 pub fn cycle_layout() -> bool {
     unsafe {
         let mut all = [windows::Win32::UI::Input::KeyboardAndMouse::HKL::default(); 32];
@@ -177,9 +191,11 @@ pub fn cycle_layout() -> bool {
         if n < 2 {
             return false;
         }
-        let cur = GetKeyboardLayout(0);
+        let thread = foreground_thread();
+        let cur = GetKeyboardLayout(thread);
         let at = all[..n].iter().position(|h| h.0 == cur.0).unwrap_or(0);
-        ActivateKeyboardLayout(all[(at + 1) % n], KLF_ACTIVATE).is_ok()
+        let next = all[(at + 1) % n];
+        PostThreadMessageW(thread, WM_INPUTLANGCHANGEREQUEST, WPARAM(cur.0 as usize), LPARAM(next.0 as isize)).is_ok() || ActivateKeyboardLayout(next, KLF_ACTIVATE).is_ok()
     }
 }
 

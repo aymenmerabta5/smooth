@@ -106,7 +106,7 @@ fn alt_tab_only(h: HWND) -> bool {
             return false;
         }
         let ex = WINDOW_EX_STYLE(GetWindowLongW(h, GWL_EXSTYLE) as u32);
-        if click_through(ex) || ex.contains(WS_EX_TOOLWINDOW) || ex.contains(WS_EX_NOACTIVATE) || !ex.contains(WS_EX_TOPMOST) {
+        if click_through(ex) || ex.contains(WS_EX_TOOLWINDOW) || ex.contains(WS_EX_NOACTIVATE) || !ex.contains(WS_EX_TOPMOST) || !GetPropW(h, w!("ITaskList_Deleted")).is_invalid() {
             return false;
         }
         !matches!(class(h).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "SmoothShell")
@@ -119,12 +119,12 @@ fn alt_tab_only(h: HWND) -> bool {
 pub fn on_current_desktop(h: isize) -> bool {
     use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
     use windows::Win32::UI::Shell::{IVirtualDesktopManager, VirtualDesktopManager};
-    thread_local!(static MGR: std::cell::RefCell<Option<IVirtualDesktopManager>> = const { std::cell::RefCell::new(None) });
+    thread_local!(static MGR: std::cell::RefCell<Option<Option<IVirtualDesktopManager>>> = const { std::cell::RefCell::new(None) });
     MGR.with_borrow_mut(|mgr| {
         if mgr.is_none() {
-            *mgr = unsafe { CoCreateInstance(&VirtualDesktopManager, None, CLSCTX_INPROC_SERVER).ok() };
+            *mgr = Some(unsafe { CoCreateInstance(&VirtualDesktopManager, None, CLSCTX_INPROC_SERVER).ok() });
         }
-        mgr.as_ref().and_then(|m| unsafe { m.IsWindowOnCurrentVirtualDesktop(hwnd(h)).ok() }).map(|b| b.as_bool()).unwrap_or(true)
+        mgr.as_ref().and_then(|o| o.as_ref()).and_then(|m| unsafe { m.IsWindowOnCurrentVirtualDesktop(hwnd(h)).ok() }).map(|b| b.as_bool()).unwrap_or(true)
     })
 }
 

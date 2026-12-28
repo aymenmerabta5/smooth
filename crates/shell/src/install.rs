@@ -90,7 +90,10 @@ fn stop(file: &Path) -> Done {
 pub fn install_at(folder: Option<&str>) -> Done {
     // Shortcuts are written by a COM object.
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
+    // Absolute, so entries written below still find the copy whatever the working directory
+    // later happens to be (at sign-in it is the system folder).
     let folder = folder.map(PathBuf::from).unwrap_or_else(home);
+    let folder = std::path::absolute(&folder).unwrap_or(folder);
     let (from, to) = (exe(), folder.join("smooth.exe"));
     if from != to {
         stop(&to)?;
@@ -128,9 +131,20 @@ pub fn install_at(folder: Option<&str>) -> Done {
     Ok(())
 }
 
+/// The copy that was installed, wherever it lives: this program when the uninstall entry
+/// names it, else the usual place.
+fn installed() -> PathBuf {
+    let me = exe();
+    if util::reg_text(HKEY_CURRENT_USER, REMOVE, "DisplayIcon").is_some_and(|v| v == me.display().to_string()) {
+        me
+    } else {
+        home().join("smooth.exe")
+    }
+}
+
 /// After an update: *Installed apps* in Windows should show the version that is there now.
 pub fn refresh() {
-    let to = home().join("smooth.exe");
+    let to = installed();
     if exe() != to || util::reg_text(HKEY_CURRENT_USER, REMOVE, "DisplayVersion").is_none() {
         return;
     }
@@ -145,7 +159,7 @@ pub fn uninstall() -> Done {
     if ask(tr("Remove Smooth from this computer?"), MB_YESNO | MB_ICONQUESTION) != IDYES {
         return Ok(());
     }
-    let to = home().join("smooth.exe");
+    let to = installed();
     call(Call::Quit);
     std::thread::sleep(Duration::from_millis(1500));
     taskbar::restore();
@@ -170,11 +184,14 @@ pub fn uninstall() -> Done {
     if exe() == to {
         // A running program cannot delete itself, so a command does it a moment later:
         // this one file, and its folder if nothing else is in it.
-        let line = format!("/C ping -n 4 127.0.0.1 >nul & del /q \"{}\" & rmdir \"{}\"", to.display(), home().display());
+        let folder = to.parent().map(|p| p.display().to_string()).unwrap_or_default();
+        let line = format!("/C ping -n 4 127.0.0.1 >nul & del /q \"{}\" & rmdir \"{}\"", to.display(), folder);
         Command::new("cmd.exe").raw_arg(line).current_dir(std::env::temp_dir()).creation_flags(CREATE_NO_WINDOW.0).spawn().map_err(wrong)?;
     } else {
         let _ = std::fs::remove_file(&to);
-        let _ = std::fs::remove_dir(home());
+        if let Some(folder) = to.parent() {
+            let _ = std::fs::remove_dir(folder);
+        }
     }
     Ok(())
 }
