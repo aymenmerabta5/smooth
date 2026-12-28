@@ -413,6 +413,11 @@ pub fn idle_seconds() -> u32 {
     }
 }
 
+/// The name Windows gave this computer.
+pub fn computer_name() -> String {
+    std::env::var("COMPUTERNAME").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "PC".into())
+}
+
 pub fn user_name() -> String {
     use windows::Win32::Security::Authentication::Identity::*;
     unsafe {
