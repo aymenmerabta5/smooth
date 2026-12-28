@@ -401,7 +401,10 @@ impl App {
                 });
             }
             Act::NextLayout => {
-                util::cycle_layout();
+                // While a panel has the keyboard, the layout that matters is the one of the
+                // window that had it before the panel.
+                let target = if self.shown.panel.is_some() || self.shown.menu.is_some() { self.before } else { 0 };
+                util::cycle_layout_on(target);
                 (self.st.layout, self.st.layout_many) = util::layout_now();
                 self.dirty |= topic::CLOCK;
             }

@@ -182,16 +182,22 @@ pub fn layout_now() -> (String, bool) {
         (language_name(GetKeyboardLayout(foreground_thread()).0 as usize as u16), n > 1)
     }
 }
-/// Switch to the next keyboard language: ask the foreground thread to install it, the way
-/// Win+Space does. `false` when there is only one.
-pub fn cycle_layout() -> bool {
+/// Switch to the next keyboard language: ask the given window's thread to install it, the way
+/// Win+Space does (the foreground thread when `h` is 0 or gone). `false` when there is only one.
+pub fn cycle_layout_on(h: isize) -> bool {
     unsafe {
         let mut all = [windows::Win32::UI::Input::KeyboardAndMouse::HKL::default(); 32];
         let n = GetKeyboardLayoutList(Some(&mut all)).max(0) as usize;
         if n < 2 {
             return false;
         }
-        let thread = foreground_thread();
+        let thread = if h != 0 && IsWindow(Some(hwnd(h))).as_bool() {
+            let mut t = 0;
+            GetWindowThreadProcessId(hwnd(h), Some(&mut t));
+            if t != 0 { t } else { foreground_thread() }
+        } else {
+            foreground_thread()
+        };
         let cur = GetKeyboardLayout(thread);
         let at = all[..n].iter().position(|h| h.0 == cur.0).unwrap_or(0);
         let next = all[(at + 1) % n];
