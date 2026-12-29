@@ -321,12 +321,13 @@ fn desktops(f: &mut Flow, st: &State) {
     f.gap(10.0);
     for (n, d) in st.desktops.iter().enumerate() {
         let here = d.same(&st.desktop_now);
+        let hot = st.desktop_drag.as_ref().is_some_and(|(_, o)| o.as_ref().is_some_and(|o| d.same(o)));
         let label = d.label(n + 1);
         let id = d.id.clone();
         f.add(24.0, |ui, r| {
             let q = r.center(19.0, 19.0);
-            ui.p.fill(q, 6.0, if here { c.accent } else { c.track });
-            ui.center(&label, q, 10.5, 600, if here { c.text } else { c.dim });
+            ui.p.fill(q, 6.0, if here || hot { c.accent } else { c.track });
+            ui.center(&label, q, 10.5, 600, if here || hot { c.text } else { c.dim });
             let name = tr("Desktop {}").replace("{}", &(n + 1).to_string());
             let s = ui.spot(q, &name, 6.0, Act::DesktopSwitch(id));
             s.role = Role::Radio(here);

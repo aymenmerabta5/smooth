@@ -484,6 +484,9 @@ pub struct State {
     pub desktop_now: String,
     /// Window → desktop id, as last asked.
     pub win_desktop: HashMap<isize, String>,
+    /// Every window, from every desktop, for the desktops panel (which must also see the
+    /// windows that are not on this desktop).
+    pub all_wins: Vec<os::wins::Win>,
     /// Which screen's bar the settings show, by its device name; empty is every screen together.
     pub bar_screen: String,
     /// A window being dragged by its row in the desktops panel, and the card under the pointer.
@@ -579,6 +582,7 @@ impl State {
             desktops: vec![],
             desktop_now: String::new(),
             win_desktop: Default::default(),
+            all_wins: vec![],
             bar_screen: String::new(),
             desktop_drag: None,
         }

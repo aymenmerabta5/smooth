@@ -86,8 +86,9 @@ fn overlay_style(ex: WINDOW_EX_STYLE) -> bool {
     click_through(ex) || ex.contains(WS_EX_NOACTIVATE)
 }
 
-/// Would the taskbar show it?
-fn on_taskbar(h: HWND) -> bool {
+/// Would the taskbar show it? With `everywhere`, windows cloaked because they are on another
+/// virtual desktop count too: the same windows, just not this desktop's.
+fn on_taskbar(h: HWND, everywhere: bool) -> bool {
     unsafe {
         if !IsWindowVisible(h).as_bool() {
             return false;
@@ -107,7 +108,7 @@ fn on_taskbar(h: HWND) -> bool {
             return false;
         }
         // Apps may ask the taskbar to leave a window out.
-        if !GetPropW(h, w!("ITaskList_Deleted")).is_invalid() || cloaked(h) {
+        if !GetPropW(h, w!("ITaskList_Deleted")).is_invalid() || !everywhere && cloaked(h) {
             return false;
         }
         !matches!(class(h).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
@@ -181,6 +182,14 @@ fn owner_of(h: HWND) -> Owner {
 impl Lister {
     /// Front to back.
     pub fn list(&self) -> Vec<Win> {
+        self.listing(false)
+    }
+    /// Front to back, from every virtual desktop: windows cloaked because they are elsewhere
+    /// count too. For showing where they are; the bar itself only ever shows this desktop's.
+    pub fn list_all(&self) -> Vec<Win> {
+        self.listing(true)
+    }
+    fn listing(&self, everywhere: bool) -> Vec<Win> {
         unsafe extern "system" fn add(h: HWND, l: LPARAM) -> BOOL {
             unsafe { (*(l.0 as *mut Vec<HWND>)).push(h) };
             true.into()
@@ -193,7 +202,7 @@ impl Lister {
         let out: Vec<Win> = all
             .into_iter()
             .filter_map(|h| {
-                let topmost = if on_taskbar(h) {
+                let topmost = if on_taskbar(h, everywhere) {
                     false
                 } else if alt_tab_only(h) {
                     true

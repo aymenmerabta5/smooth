@@ -246,6 +246,7 @@ pub fn body(ui: &mut Ui, w: &What) {
         What::Update => update::body(ui),
         What::Widget(_) | What::Weather | What::Windows(_) => widgets::body(ui, w),
         What::Emoji => emoji::body(ui),
+        What::Desktops => desktops::body(ui),
         _ => {}
     }
 }

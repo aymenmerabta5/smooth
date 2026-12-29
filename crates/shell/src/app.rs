@@ -1760,14 +1760,18 @@ impl App {
         let Some((list, now)) = os::vdm::list() else { return };
         keys::DESKTOPS.store(true, Relaxed);
         let changed = list != self.st.desktops || now != self.st.desktop_now;
-        if changed {
+        if changed || self.panel() == Some(&What::Desktops) {
+            // From every desktop, so the panel can also show (and drop onto) the windows that
+            // are not on this one: the bar's own list never has those.
+            let all = self.lister.list_all();
             let mut map: HashMap<isize, String> = HashMap::new();
-            for w in &self.st.wins {
+            for w in &all {
                 if let Some(d) = os::vdm::window_desktop(w.hwnd) {
                     map.insert(w.hwnd, d);
                 }
             }
             self.st.win_desktop = map;
+            self.st.all_wins = all;
         }
         if changed {
             (self.st.desktops, self.st.desktop_now) = (list, now);

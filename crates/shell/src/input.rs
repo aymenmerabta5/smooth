@@ -138,7 +138,7 @@ impl App {
                         self.hide_tip();
                         self.feel(n, Slot::Bar(Island::Apps), place, None);
                         self.grab = Grab::App(key, h);
-                        self.drag_app(n, x);
+                        self.drag_app(n, x, y);
                     }
                     (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::Pill && self.shown.panel.is_none() => {
                         let i = *i;
@@ -183,7 +183,7 @@ impl App {
                 self.place_caret(n, slot, f, x, true);
             }
             Grab::DesktopWindow(_) => self.drag_desktop_window(n, x, y),
-            Grab::App(..) => self.drag_app(n, x),
+            Grab::App(..) => self.drag_app(n, x, y),
             Grab::Island(i) => {
                 let i = *i;
                 self.drag_island(n, i, x);
@@ -209,6 +209,16 @@ impl App {
         };
         let back = c.home.contains(x as f32, y as f32) || self.screens.iter().any(glass);
         c.to = if back { None } else { wins::landing(c.win, x, y) };
+        // Over a desktop dot the preview would send the window to that desktop, not to a place.
+        let dot = self.screens.iter().position(|s| x >= s.m.x && x < s.m.x + s.m.w && y >= s.m.y && y < s.m.y + s.m.h).and_then(|n| {
+            let (ux, uy) = self.screens[n].point(x - self.screens[n].m.x, y - self.screens[n].m.y);
+            self.desktop_dot_at(n, ux, uy)
+        });
+        let want = dot.map(|id| (c.win, Some(id)));
+        if self.st.desktop_drag != want {
+            self.st.desktop_drag = want;
+            self.dirty |= topic::VIEW;
+        }
         self.shown.cargo = Some(c);
         if self.dirty == 0 {
             // Nothing else has changed, so there is no need to look at everything.
@@ -223,6 +233,16 @@ impl App {
     fn drop_window(&mut self) {
         self.dirty |= topic::VIEW;
         let Some(cargo) = self.shown.cargo.take() else { return };
+        // Onto a desktop dot: the window goes to that desktop instead of to a place.
+        if let Some((h, Some(id))) = self.st.desktop_drag.take() {
+            if h == cargo.win {
+                if smooth_platform::vdm::move_window(cargo.win, &id) {
+                    self.st.win_desktop.insert(cargo.win, id);
+                    self.after(Tick::Windows, 200);
+                }
+                return;
+            }
+        }
         let (win, mut to) = (cargo.win, cargo.to);
         let Some(to) = to.as_mut() else { return };
         // Dropped at the very edge of a screen: that half of its working area.
@@ -586,10 +606,12 @@ impl App {
             }
             Grab::Window => {
                 self.shown.cargo = None;
+                self.st.desktop_drag = None;
                 self.dirty |= topic::VIEW;
             }
             Grab::DesktopWindow(_) => {
                 self.st.desktop_drag = None;
+                self.shown.cargo = None;
                 self.dirty |= topic::VIEW;
             }
             Grab::Text(..) => {}
@@ -647,18 +669,28 @@ impl App {
         }
     }
 
-    /// The desktop card under this point of the desktops panel, if any.
+    /// The desktop card under this point of the desktops panel, if any. Goes through the
+    /// usual hit test, so the scrolling of the cards is already accounted for.
     fn desktop_at(&self, n: usize, x: f32, y: f32) -> Option<String> {
         for slot in [Slot::Pop, Slot::Sheet] {
             let Some(s) = self.screens[n].surface(slot) else { continue };
             if s.what != What::Desktops {
                 continue;
             }
-            let (lx, ly) = (x - s.rect.x, y - s.rect.y);
-            for spot in &s.page.out.spots {
-                if let Act::DesktopSwitch(id) = &spot.act {
-                    if spot.r.contains(lx, ly) {
-                        return Some(id.clone());
+            let Some((_, Some(place))) = self.screens[n].hit(&self.st, x, y).filter(|(sl, _)| *sl == slot) else { continue };
+            let Some((spot, r)) = self.screens[n].spot(slot, place) else { continue };
+            if let Act::DesktopSwitch(id) = &spot.act {
+                return Some(id.clone());
+            }
+            // A row: the card whose rect holds the row's middle.
+            for p in s.page.order() {
+                if let Some(cs) = s.page.spot(p) {
+                    if let Act::DesktopSwitch(id) = &cs.act {
+                        if let Some(cr) = s.page.place(p) {
+                            if cr.contains(r.cx(), r.cy()) {
+                                return Some(id.clone());
+                            }
+                        }
                     }
                 }
             }
@@ -674,8 +706,17 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
         }
+        // The window itself follows the pointer, as a carried preview does.
+        let c = Cargo { win, at: self.last, grip: (60.0, 20.0), home: rect(0.0, 0.0, 0.0, 0.0), to: None };
+        self.shown.cargo = Some(c);
+        for s in &mut self.screens {
+            if s.haul(&self.st, self.motion, Some(&c), 0).is_err() {
+                self.dirty |= topic::VIEW;
+            }
+        }
     }
     fn drop_desktop_window(&mut self) {
+        self.shown.cargo = None;
         let Some((win, over)) = self.st.desktop_drag.take() else { return };
         self.dirty |= topic::VIEW;
         let Some(id) = over else { return };
@@ -688,7 +729,16 @@ impl App {
         }
     }
 
-    fn drag_app(&mut self, n: usize, x: f32) {
+    /// The desktop dot of the bar under this point, if any.
+    fn desktop_dot_at(&self, n: usize, x: f32, y: f32) -> Option<String> {
+        let s = self.screens[n].surface(Slot::Bar(Island::Desktops))?;
+        let (lx, ly) = (x - s.rect.x, y - s.rect.y);
+        s.page.out.spots.iter().find_map(|spot| match &spot.act {
+            Act::DesktopSwitch(id) if spot.r.contains(lx, ly) => Some(id.clone()),
+            _ => None,
+        })
+    }
+    fn drag_app(&mut self, n: usize, x: f32, y: f32) {
         let Grab::App(id, _) = &self.grab else { return };
         let id = id.clone();
         let scale = self.screens[n].scale;
@@ -696,6 +746,18 @@ impl App {
             s.page.held = Some(id.clone());
             s.page.carry(&id, x - s.rect.x, scale)
         });
+        // Over a desktop dot the icon is not reordering: letting go there sends the app's
+        // windows to that desktop instead.
+        let over = self.desktop_dot_at(n, x, y);
+        let want = over.clone().map(|id| (0, Some(id)));
+        let mine = self.st.desktop_drag.as_ref().is_none_or(|(h, _)| *h == 0);
+        if mine && self.st.desktop_drag != want {
+            self.st.desktop_drag = want;
+            self.dirty |= topic::VIEW;
+        }
+        if over.is_some() {
+            return;
+        }
         // The others make room.
         let Some(s) = self.screens[n].surface(Slot::Bar(Island::Apps)) else { return };
         let centres: Vec<(String, f32)> = s.page.out.spots.iter().filter_map(|p| Some((p.drag.clone()?, p.r.cx() + s.rect.x))).collect();
@@ -709,20 +771,31 @@ impl App {
             }
         }
     }
+    /// Every window of this app goes to that desktop.
+    fn move_app_to_desktop(&mut self, app: &str, id: &str) {
+        let wins: Vec<isize> = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd).is_some_and(|o| o == app)).map(|w| w.hwnd).collect();
+        for h in wins {
+            if smooth_platform::vdm::move_window(h, id) {
+                self.st.win_desktop.insert(h, id.to_string());
+            }
+        }
+        self.dirty |= topic::VIEW | topic::APPS;
+        self.after(Tick::Windows, 200);
+    }
     fn drop_app(&mut self, n: usize, _id: &str) {
         let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Apps), |_, s| s.page.held = None);
+        // Onto a desktop dot of the bar: every window of the app goes to that desktop.
+        let dot = self.st.desktop_drag.take().filter(|(h, _)| *h == 0).and_then(|(_, o)| o);
+        if let Some(id) = dot {
+            self.dirty |= topic::VIEW;
+            self.move_app_to_desktop(_id, &id);
+            return;
+        }
         // Onto a desktop card: every window of the app goes to that desktop, instead of reordering.
         if self.panel() == Some(&What::Desktops) {
             let (x, y) = self.screens[n].desktop_point(self.last.0, self.last.1);
             if let Some(id) = self.desktop_at(n, x, y) {
-                let wins: Vec<isize> = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd).is_some_and(|o| o == _id)).map(|w| w.hwnd).collect();
-                for h in wins {
-                    if smooth_platform::vdm::move_window(h, &id) {
-                        self.st.win_desktop.insert(h, id.clone());
-                    }
-                }
-                self.dirty |= topic::VIEW | topic::APPS;
-                self.after(Tick::Windows, 200);
+                self.move_app_to_desktop(_id, &id);
                 return;
             }
         }
