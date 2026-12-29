@@ -861,6 +861,21 @@ impl App {
         }
         self.after(Tick::Windows, 40);
     }
+    /// A window of ours to own what is started by, and to bring to the front first.
+    /// The one with the keyboard if it is ours — a panel opened by pointing never took
+    /// it, and the bar's own windows are not allowed to take it by being clicked — else
+    /// the input window of the screen with the open panel or menu, else any of them.
+    pub fn launch_owner(&self) -> isize {
+        let fg = wins::foreground();
+        if fg != 0 && self.screens.iter().any(|s| s.input == fg || s.show == fg) {
+            return fg;
+        }
+        let mon = self.shown.panel.as_ref().map(|p| p.monitor).or_else(|| self.shown.menu.as_ref().map(|p| p.monitor));
+        if let Some(s) = mon.and_then(|m| self.screen(m)) {
+            return s.input;
+        }
+        self.screens.iter().map(|s| s.input).find(|h| wins::exists(*h)).unwrap_or(0)
+    }
     /// Something is about to be started: its window is to have the keyboard.
     pub fn expect(&mut self) {
         let known = self.st.wins.iter().filter(|w| !w.minimized).map(|w| w.hwnd).collect();
@@ -1452,7 +1467,10 @@ impl App {
             self.dirty |= topic::APPS;
         }
         st.attention.retain(|h| owner.contains_key(h));
-        let consent = list.iter().find(|w| w.minimized && wins::is_consent(w.hwnd)).map(|w| w.hwnd);
+        // The waiting request is not in `list` — it is no task — so it is asked for by its
+        // own class. A prompt of another program's (a launcher handing over to an elevated
+        // relay) is found the same way, without Smooth having started anything.
+        let consent = wins::consent_window().filter(|h| wins::is_consent(*h));
         if st.consent != consent {
             st.consent = consent;
             self.dirty |= topic::PILL;
@@ -1466,8 +1484,7 @@ impl App {
         if let Some(p) = &self.passing {
             // A UAC request asked for in the background arrives minimized, waiting to be opened.
             // It is part of what was started, so it gets the keyboard like a new window would.
-            let h = self.st.wins.iter().find(|w| w.minimized && wins::is_consent(w.hwnd)).map(|w| w.hwnd)
-                .or_else(|| self.st.wins.iter().find(|w| !w.minimized && !p.known.contains(&w.hwnd)).map(|w| w.hwnd));
+            let h = consent.or_else(|| self.st.wins.iter().find(|w| !w.minimized && !p.known.contains(&w.hwnd)).map(|w| w.hwnd));
             if let Some(h) = h {
                 self.pass_to(h);
             }
@@ -1526,7 +1543,9 @@ impl App {
         }
         self.covered = covered;
         // The settings stay open next to other windows, but not on top of a video.
-        if self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Settings(_)) && wins::fullscreen(front) == Some(p.monitor) && desktop.as_ref().is_none_or(|d| !self.screen(p.monitor).is_some_and(|s| d.hides(front, &s.m)))) {
+        if self.shown.panel.as_ref().is_some_and(|p| {
+            matches!(p.what, What::Settings(_)) && wins::fullscreen(front) == Some(p.monitor) && desktop.as_ref().is_none_or(|d| !self.screen(p.monitor).is_some_and(|s| d.hides(front, &s.m)))
+        }) {
             self.close(false);
         }
         self.aside();

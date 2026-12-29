@@ -14,7 +14,7 @@ pub struct Task {
 /// `windows` are `(window, app id)`, front to back.
 pub fn arrange(order: &mut Vec<String>, pins: &[String], windows: &[(isize, String)], hidden: &[String]) -> Vec<Task> {
     let mut seen = std::collections::HashSet::new();
-    order.retain(|id| (pins.contains(id) || windows.iter().any(|w| w.1 == *id)) && seen.insert(id.clone()));
+    order.retain(|id| !id.is_empty() && (pins.contains(id) || windows.iter().any(|w| w.1 == *id)) && seen.insert(id.clone()));
     for p in pins {
         if !order.contains(p) {
             // After the pin before it, so that pins keep their order when nothing was moved.
@@ -29,7 +29,11 @@ pub fn arrange(order: &mut Vec<String>, pins: &[String], windows: &[(isize, Stri
             order.push(id.clone());
         }
     }
-    order.iter().filter(|id| !hidden.contains(id)).map(|id| Task { id: id.clone(), windows: windows.iter().filter(|w| w.1 == *id).map(|w| w.0).collect(), pinned: pins.contains(id) }).collect()
+    order
+        .iter()
+        .filter(|id| !id.is_empty() && !hidden.contains(id))
+        .map(|id| Task { id: id.clone(), windows: windows.iter().filter(|w| w.1 == *id).map(|w| w.0).collect(), pinned: pins.contains(id) })
+        .collect()
 }
 
 /// Apps that had no window and have one now.
@@ -137,6 +141,9 @@ pub struct Shortcut {
 pub fn mend(pins: &[String], shortcuts: &[Shortcut], apps: &[(&str, &str)]) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     for p in pins {
+        if p.trim().is_empty() {
+            continue;
+        }
         let known = apps.iter().any(|a| a.0 == p);
         let shortcut = shortcuts.iter().find(|s| s.id == *p);
         let exe = if p.contains(":\\") { p } else { shortcut.map_or("", |s| &s.program) };
@@ -215,6 +222,9 @@ mod tests {
         let t = arrange(&mut o, &s(&["a", "c", "b"]), &w[..2], &[]);
         assert_eq!(ids(&t), "xacb");
         assert_eq!(ids(&arrange(&mut o, &s(&["a"]), &w, &s(&["x"]))), "aby");
+        // A window with no app id of its own is no task either.
+        let unnamed = [(5, "".to_string()), (6, "z".into())];
+        assert_eq!(ids(&arrange(&mut vec![], &[], &unnamed, &[])), "z");
     }
     #[test]
     fn a_screen_with_only_its_own_windows() {
@@ -245,6 +255,7 @@ mod tests {
         assert_eq!(good, s(&["Edge", "Steam", "Vpn", "Gone", r"C:\other.exe", r"D:\only.exe"]));
         assert_eq!(mend(&good, &shortcuts, &apps), good);
         assert_eq!(mend(&pins, &shortcuts, &[]), pins, "before the apps are known");
+        assert_eq!(mend(&s(&["", "Steam", " "]), &shortcuts, &apps), s(&["Steam"]), "an empty id is dropped, not mended");
     }
     #[test]
     fn profiles_of_a_browser_stay_apart() {

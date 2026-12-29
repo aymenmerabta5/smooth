@@ -349,7 +349,9 @@ fn steam_icon(app: &str, px: i32) -> Option<Pixels> {
     }
 }
 
-pub fn launch(id: &str, admin: bool) -> bool {
+/// Start an app, as administrator if asked. `owner` is a window of Smooth kept for the
+/// shell to own an elevation by; see `util::run_admin`.
+pub fn launch(id: &str, admin: bool, owner: isize) -> bool {
     if id.starts_with("steam:") {
         return crate::util::open(id);
     }
@@ -358,11 +360,16 @@ pub fn launch(id: &str, admin: bool) -> bool {
         // Only a real program can be started as administrator.
         let (target, args) = behind(id);
         if !target.is_empty() {
-            return crate::util::run(&target, &args, true);
+            return crate::util::run_admin(&target, &args, owner);
         }
-        return crate::util::run(&format!("shell:AppsFolder\\{id}"), "", true);
+        return crate::util::run_admin(&format!("shell:AppsFolder\\{id}"), "", owner);
     }
-    crate::util::run(&if direct { id.to_string() } else { format!("shell:AppsFolder\\{id}") }, "", admin)
+    let target = if direct { id.to_string() } else { format!("shell:AppsFolder\\{id}") };
+    if admin {
+        crate::util::run_admin(&target, "", owner)
+    } else {
+        crate::util::run(&target, "", false)
+    }
 }
 
 /// What is pinned to the Windows taskbar, in its order.

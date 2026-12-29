@@ -450,6 +450,16 @@ impl Config {
         }
         let mut seen = std::collections::HashSet::new();
         self.bar.order.retain(|i| seen.insert(*i));
+        // An empty id is never an app: a window Windows would not name (the waiting UAC
+        // request, before it was kept out of the tasks) used to be pinned and hidden as "".
+        if let Some(pins) = &mut self.bar.pins {
+            pins.retain(|p| !p.trim().is_empty());
+        }
+        if let Some(pins) = &mut self.bar.start_pins {
+            pins.retain(|p| !p.trim().is_empty());
+        }
+        self.bar.hidden_apps.retain(|p| !p.trim().is_empty());
+        self.bar.icons.retain(|k, _| !k.is_empty());
         for (must, at) in [(Island::Pill, self.bar.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
             if !self.bar.order.contains(&must) {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
@@ -555,6 +565,16 @@ mod tests {
         let copy = p.with_extension("broken.toml");
         assert_eq!(std::fs::read_to_string(&copy).unwrap(), "[look\ntint = 0.5");
         let _ = (std::fs::remove_file(p), std::fs::remove_file(copy));
+    }
+    #[test]
+    fn an_empty_id_is_no_app() {
+        let mut c = Config::parse("[bar]\npins = [\"\", \"a\"]\nstart_pins = [\" \"]\nhidden_apps = [\"\", \"b\"]\n[bar.icons]\n\"\" = \"x.png\"\n");
+        assert_eq!(c.bar.pins, Some(vec!["a".into()]));
+        assert_eq!(c.bar.start_pins, Some(vec![]));
+        assert_eq!(c.bar.hidden_apps, ["b"]);
+        assert!(c.bar.icons.is_empty());
+        c.repair();
+        assert_eq!(c.bar.hidden_apps, ["b"], "repair is settled");
     }
     #[test]
     fn values_are_clamped() {

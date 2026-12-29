@@ -317,6 +317,16 @@ pub fn open(target: &str) -> bool {
     run(target, "", false)
 }
 pub fn run(target: &str, args: &str, admin: bool) -> bool {
+    run_inner(target, args, admin, 0)
+}
+/// Run as administrator with `owner` (a window of this program, kept since the panel was
+/// open) passed to the shell as the owner. The caller captures it before closing anything,
+/// and brings it to the front: whether the prompt comes up in the foreground or waits
+/// minimized is decided by what has the keyboard, and by whom Windows was told owns this.
+pub fn run_admin(target: &str, args: &str, owner: isize) -> bool {
+    run_inner(target, args, true, owner)
+}
+fn run_inner(target: &str, args: &str, admin: bool, owner: isize) -> bool {
     let dir = std::path::Path::new(target).parent().filter(|p| p.is_dir()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     // An elevated Smooth hands its rights to anything it opens; a plain program keeps the
     // desktop's. Anything that is not a program file keeps the shell's own way of opening it.
@@ -328,12 +338,18 @@ pub fn run(target: &str, args: &str, admin: bool) -> bool {
         // Without our foreground window as the owner, Windows takes an elevation for a background
         // request even while we have the keyboard: the prompt then waits minimized on a taskbar
         // button, on the taskbar this program replaces.
-        let owner = admin.then(|| {
-            let fg = GetForegroundWindow();
-            let mut pid = 0;
-            GetWindowThreadProcessId(fg, Some(&mut pid));
-            (!fg.is_invalid() && pid == GetCurrentProcessId()).then_some(fg)
-        }).flatten();
+        let owner = admin
+            .then(|| {
+                let ours = |w: HWND| {
+                    let mut pid = 0;
+                    GetWindowThreadProcessId(w, Some(&mut pid));
+                    (!w.is_invalid() && pid == GetCurrentProcessId() && IsWindow(Some(w)).as_bool()).then_some(w)
+                };
+                // The window the caller kept — ours by then, whoever has the keyboard meanwhile
+                // included. Only the foreground is a fallback, for callers that kept none.
+                ours(hwnd(owner)).or_else(|| ours(GetForegroundWindow()))
+            })
+            .flatten();
         let r = ShellExecuteW(owner, if admin { w!("runas") } else { w!("open") }, &HSTRING::from(target), &HSTRING::from(args), &HSTRING::from(dir), SW_SHOWNORMAL);
         r.0 as isize > 32
     }
@@ -346,7 +362,8 @@ pub fn elevated() -> bool {
         let mut t = HANDLE::default();
         let mut e = TOKEN_ELEVATION::default();
         let mut n = 0;
-        let ok = OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut t).is_ok() && GetTokenInformation(t, TokenElevation, Some(&mut e as *mut _ as _), size_of::<TOKEN_ELEVATION>() as u32, &mut n).is_ok();
+        let ok = OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut t).is_ok()
+            && GetTokenInformation(t, TokenElevation, Some(&mut e as *mut _ as _), size_of::<TOKEN_ELEVATION>() as u32, &mut n).is_ok();
         let _ = CloseHandle(t);
         ok && e.TokenIsElevated != 0
     }
@@ -410,7 +427,20 @@ fn run_plain(target: &str, args: &str, dir: &str) -> bool {
         let si = STARTUPINFOW { cb: size_of::<STARTUPINFOW>() as u32, ..Default::default() };
         let mut pi = PROCESS_INFORMATION::default();
         let at = if dir.is_empty() { PCWSTR::null() } else { PCWSTR(cwd.as_ptr()) };
-        let done = CreateProcessAsUserW(Some(dup), PCWSTR::null(), Some(PWSTR(cmd.as_mut_ptr())), None, None, false, CREATE_UNICODE_ENVIRONMENT | CREATE_BREAKAWAY_FROM_JOB, Some(env.as_ptr() as _), at, &si, &mut pi).is_ok();
+        let done = CreateProcessAsUserW(
+            Some(dup),
+            PCWSTR::null(),
+            Some(PWSTR(cmd.as_mut_ptr())),
+            None,
+            None,
+            false,
+            CREATE_UNICODE_ENVIRONMENT | CREATE_BREAKAWAY_FROM_JOB,
+            Some(env.as_ptr() as _),
+            at,
+            &si,
+            &mut pi,
+        )
+        .is_ok();
         if done {
             let _ = CloseHandle(pi.hProcess);
             let _ = CloseHandle(pi.hThread);

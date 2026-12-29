@@ -69,7 +69,7 @@ impl App {
             Act::NewWindow(id) => self.launch(id, false),
             Act::Pin(id) => {
                 let mut v = self.st.pins().to_vec();
-                if !v.contains(&id) {
+                if !id.is_empty() && !v.contains(&id) {
                     v.push(id);
                 }
                 self.set(|c| c.bar.pins = Some(v));
@@ -97,7 +97,11 @@ impl App {
                     jobs::uninstall(&self.link, a);
                 }
             }
-            Act::HideApp(id) => self.set(|c| c.bar.hidden_apps.push(id)),
+            Act::HideApp(id) => {
+                if !id.is_empty() {
+                    self.set(|c| c.bar.hidden_apps.push(id));
+                }
+            }
             Act::ChooseIcon(id) => {
                 self.close(false);
                 jobs::choose_icon(&self.link, id);
@@ -133,6 +137,8 @@ impl App {
                     self.st.consent = None;
                     self.dirty |= topic::PILL;
                 }
+                // Restoring is posted, not done: look again once it has had its chance.
+                self.after(Tick::Windows, 200);
             }
             Act::ShowDesktop => self.show_desktop(),
             Act::CloseWindow(h) => {
@@ -503,11 +509,19 @@ impl App {
         wins::activate(w);
     }
     fn launch(&mut self, id: String, admin: bool) {
+        // Kept before anything closes, and brought to the front first: an elevation is a
+        // foreground request only if the window that asks for it is the foreground one at
+        // the ask, whoever that is by then. Looking at who has the keyboard later, on the
+        // working thread, asked too late — the panel was already closed.
+        let owner = if admin { self.launch_owner() } else { 0 };
+        if admin && owner != 0 && !self.run.hands_off {
+            crate::win::focus(owner);
+        }
         self.expect();
         self.close(false);
         self.starts(&id);
         util::thread("launch", move || {
-            apps::launch(&id, admin);
+            apps::launch(&id, admin, owner);
         });
     }
     fn timer(&mut self, secs: i64, focus: bool) {

@@ -54,6 +54,16 @@ fn class(h: HWND) -> String {
     let n = unsafe { GetClassNameW(h, &mut b) };
     String::from_utf16_lossy(&b[..n.max(0) as usize])
 }
+/// Windows' own class for the minimized interim window consent.exe waits in while an
+/// elevation asked for in the background is still unanswered. The same since Vista;
+/// `Credential Dialog Xaml Host` is the Windows Hello credential surface, not this window.
+pub const CONSENT_CLASS: &str = "$$$Secure UAP Dummy Window Class For Interim Dialog";
+fn is_consent_class(name: &str) -> bool {
+    name == CONSENT_CLASS
+}
+fn consent_class(h: HWND) -> bool {
+    is_consent_class(&class(h))
+}
 fn cloaked(h: HWND) -> bool {
     let mut v = 0u32;
     unsafe {
@@ -86,6 +96,12 @@ fn on_taskbar(h: HWND) -> bool {
         if click_through(ex) {
             return false;
         }
+        // The minimized request waiting for permission is not a task: it has no app of its
+        // own (consent.exe runs as SYSTEM), so it would land on the bar with an empty id.
+        // It is found separately, for the pill.
+        if is_consent_class(&class(h)) {
+            return false;
+        }
         let forced = ex.contains(WS_EX_APPWINDOW);
         if !forced && (ex.contains(WS_EX_TOOLWINDOW) || ex.contains(WS_EX_NOACTIVATE) || GetWindow(h, GW_OWNER).is_ok_and(|o| !o.is_invalid())) {
             return false;
@@ -106,6 +122,9 @@ fn alt_tab_only(h: HWND) -> bool {
             return false;
         }
         let ex = WINDOW_EX_STYLE(GetWindowLongW(h, GWL_EXSTYLE) as u32);
+        if is_consent_class(&class(h)) {
+            return false;
+        }
         if click_through(ex) || ex.contains(WS_EX_TOOLWINDOW) || ex.contains(WS_EX_NOACTIVATE) || !ex.contains(WS_EX_TOPMOST) || !GetPropW(h, w!("ITaskList_Deleted")).is_invalid() {
             return false;
         }
@@ -242,15 +261,29 @@ pub fn exists(h: isize) -> bool {
 /// The window consent.exe waits in, minimized, when elevation is asked for in the background.
 pub fn is_consent(h: isize) -> bool {
     let w = hwnd(h);
-    unsafe { IsIconic(w).as_bool() && class(w) == "Credential Dialog Xaml Host" }
+    h != 0 && unsafe { IsIconic(w).as_bool() } && consent_class(w)
+}
+/// That window, wherever it is. It never joins the task list above, so it is looked up on
+/// its own: asking by class finds it even though listing the windows leaves it out.
+pub fn consent_window() -> Option<isize> {
+    unsafe { FindWindowW(w!("$$$Secure UAP Dummy Window Class For Interim Dialog"), PCWSTR::null()).ok().filter(|h| !h.is_invalid()).map(id) }
 }
 pub fn activate(h: isize) {
+    let w = hwnd(h);
     unsafe {
-        let w = hwnd(h);
+        // The minimized UAC request belongs to consent.exe, which runs as SYSTEM: it takes
+        // neither ShowWindowAsync nor SetForegroundWindow from us. What a taskbar click does
+        // works — post the restore command of its own menu, then switch straight to it,
+        // which is also what brings up the secure desktop the prompt lives on.
+        if consent_class(w) {
+            if IsIconic(w).as_bool() {
+                let _ = PostMessageW(Some(w), WM_SYSCOMMAND, WPARAM(SC_RESTORE as usize), LPARAM(0));
+            }
+            SwitchToThisWindow(w, true);
+            return;
+        }
         // Windows refuses this for programs that run as administrator, but lets us switch to them,
-        // which brings them back as well. A window of a still higher program — the minimized UAC
-        // request of consent.exe, which runs as SYSTEM — takes neither: only the command of its
-        // own menu, posted as the taskbar posts it, brings the prompt up.
+        // which brings them back as well.
         if IsIconic(w).as_bool() && !ShowWindowAsync(w, SW_RESTORE).as_bool() {
             let _ = PostMessageW(Some(w), WM_SYSCOMMAND, WPARAM(SC_RESTORE as usize), LPARAM(0));
             crate::util::foreground(w);
@@ -744,6 +777,62 @@ pub fn describe(exe: &str) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_waiting_request_is_recognized_by_the_class_consent_exe_uses() {
+        assert!(is_consent_class(CONSENT_CLASS));
+        assert!(is_consent_class("$$$Secure UAP Dummy Window Class For Interim Dialog"));
+        // The class the prompt used to be checked against is Windows Hello's, not the
+        // interim window's: with it the real request was never seen at all.
+        assert!(!is_consent_class("Credential Dialog Xaml Host"));
+        assert!(!is_consent_class(""));
+        assert!(!is_consent_class("$$$Secure UAP Dummy Window Class For Interim Dialog "));
+    }
+    #[test]
+    #[ignore = "opens a real window wearing the consent class"]
+    fn a_minimized_consent_window_is_no_task_but_is_found() {
+        use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+        unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            unsafe { DefWindowProcW(h, m, w, l) }
+        }
+        unsafe {
+            let hi = GetModuleHandleW(None).unwrap();
+            let name = HSTRING::from(CONSENT_CLASS);
+            let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: PCWSTR(name.as_ptr()), ..Default::default() };
+            let _ = RegisterClassW(&wc);
+            let w = CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                PCWSTR(name.as_ptr()),
+                w!("Fake.exe is requesting your permission"),
+                WS_POPUP | WS_VISIBLE | WS_MINIMIZE,
+                0,
+                0,
+                10,
+                10,
+                None,
+                None,
+                Some(hi.into()),
+                None,
+            )
+            .unwrap();
+            assert!(is_consent(id(w)), "minimized and of the consent class");
+            assert!(!Lister::default().list().iter().any(|x| x.hwnd == id(w)), "not a task, so no empty app id on the bar");
+            assert!(consent_window().is_some(), "but found on its own, for the pill");
+            activate(id(w));
+            // This thread owns the window and must pump it, like consent.exe's own loop does.
+            let until = Instant::now() + Duration::from_millis(300);
+            let mut m = MSG::default();
+            while Instant::now() < until {
+                while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                    let _ = TranslateMessage(&m);
+                    DispatchMessageW(&m);
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(!IsIconic(w).as_bool(), "activating it brings it back, as a taskbar click would");
+            DestroyWindow(w).unwrap();
+            assert!(!is_consent(id(w)));
+        }
+    }
     #[test]
     fn a_window_shows_the_icon_it_was_given() {
         unsafe {
