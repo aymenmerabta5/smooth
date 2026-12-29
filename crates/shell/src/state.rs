@@ -397,6 +397,8 @@ pub enum Act {
     LookForUpdate,
     Update,
     ColorPicker,
+    /// The on-screen keyboard of Windows.
+    OnScreenKeyboard,
     Quit,
     RestartExplorer,
 }
