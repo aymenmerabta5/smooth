@@ -147,6 +147,38 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Home
         }
         "switcher" => What::Switcher,
+        "desktops" => {
+            use smooth_core::desktops::Desktop;
+            st.desktops = vec![
+                Desktop { id: "{11111111-2222-3333-4444-555555555555}".into(), name: String::new() },
+                Desktop { id: "{AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE}".into(), name: "Work".into() },
+                Desktop { id: "{12345678-9ABC-DEF0-1234-56789ABCDEF0}".into(), name: String::new() },
+            ];
+            st.desktop_now = st.desktops[0].id.clone();
+            for (n, w) in st.wins.iter().enumerate() {
+                let d = if n % 3 == 2 { &st.desktops[1] } else { &st.desktops[0] };
+                st.win_desktop.insert(w.hwnd, d.id.clone());
+            }
+            What::Desktops
+        }
+        "emoji" => {
+            st.drafts.insert(Field::Emoji, TextBox::new("smile"));
+            st.field = Some(Field::Emoji);
+            What::Emoji
+        }
+        "widget-battery" => {
+            st.battery = Some(os::power::Battery { percent: 73, charging: true, plugged: true, saver: false, minutes: Some(95) });
+            What::Widget(Island::Battery)
+        }
+        "widget-custom" => {
+            use smooth_core::custom::Reading;
+            st.custom = vec![
+                Reading { name: "Budget".into(), value: Some(40.0), of: Some(200.0), unit: String::new(), text: String::new() },
+                Reading { name: "Room".into(), value: Some(21.5), of: None, unit: "°C".into(), text: String::new() },
+                Reading { name: "Build".into(), value: None, of: None, unit: String::new(), text: "green".into() },
+            ];
+            What::Widget(Island::Custom)
+        }
         "windows" => What::Windows("Notes".into()),
         "media-preview" | "media-paused" => {
             let id = "MSEdge";
@@ -226,6 +258,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     "agents" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Working), agent("Release notes", Phase::Working)]),
                     "code" => {}
                     "volume" => st.volume_until = Some(soon),
+                    "quiet" => st.cfg.alerts.do_not_disturb = true,
                     "timer" => st.timer = Some(Timer { total: 1500, ends: Instant::now() + Duration::from_secs(1112), paused: None, focus: true }),
                     _ => {}
                 }

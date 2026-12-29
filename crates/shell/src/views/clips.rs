@@ -275,7 +275,9 @@ fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
     let mut row = a.cut_bottom(36.0);
     let mut more = vec![(g::COPY, tr("Only copy"), Act::StashCopy(i.id))];
     match &i.kind {
-        StashKind::Image(p) => more.extend([(g::EDIT, tr("Draw on it"), Act::Edit(p.clone())), (g::FOLDER, tr("Show in folder"), Act::Reveal(p.clone()))]),
+        StashKind::Image(p) => {
+            more.extend([(g::EDIT, tr("Draw on it"), Act::Edit(p.clone())), (g::TEXT, tr("Copy text"), Act::OcrText(p.clone())), (g::FOLDER, tr("Show in folder"), Act::Reveal(p.clone()))])
+        }
         StashKind::Files(f) => more.extend(f.first().map(|f| (g::FOLDER, tr("Show in folder"), Act::Reveal(f.clone())))),
         StashKind::Text(_) => more.extend(i.link().map(|l| (g::GLOBE, tr("Open link"), Act::Url(l.into())))),
         StashKind::Code { .. } => {}
@@ -403,6 +405,7 @@ pub fn shot(ui: &mut Ui) {
         (g::DELETE, tr("Delete"), Act::StashDelete(i.id)),
         (keep.0, keep.1, Act::StashPin(i.id)),
         (g::FOLDER, tr("Show in folder"), Act::Reveal(p.into())),
+        (g::TEXT, tr("Copy text"), Act::OcrText(p.into())),
         (g::EDIT, tr("Draw on it"), Act::Edit(p.into())),
     ] {
         ui.icon_button(foot.cut_right(36.0).center(34.0, 34.0), glyph, label, act);

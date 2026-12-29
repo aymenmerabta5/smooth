@@ -2,7 +2,7 @@
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, AppsOn, Config, Island};
+use smooth_core::config::{Agents, AppsOn, Bar, Config, Island};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
@@ -34,6 +34,10 @@ pub enum What {
     /// A new version, and what is new in it.
     Update,
     Switcher,
+    /// The virtual desktops, with the windows on each.
+    Desktops,
+    /// Emojis to pick from.
+    Emoji,
     Quick(Quick),
     Widget(Island),
     Weather,
@@ -116,6 +120,10 @@ pub enum Field {
     Filter,
     /// The search in what was copied.
     Clips,
+    /// The search in the emoji picker.
+    Emoji,
+    /// A file, address or cmd: command with readings of one's own.
+    CustomSource,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -175,6 +183,22 @@ pub enum Act {
     Consent(isize),
     ShowDesktop,
     CloseWindow(isize),
+    MinimizeWindow(isize),
+    /// Something from an app's jump list: the app, where to, and what to say with it.
+    JumpLaunch(String, String, String),
+    /// Put this window on that desktop.
+    MoveToDesktop(isize, String),
+    DesktopSwitch(String),
+    DesktopCreate,
+    DesktopRemove(String),
+    /// Put this emoji where the user was writing.
+    Emoji(String),
+    /// Read the words in this picture.
+    OcrText(String),
+    /// Which screen the bar settings are for; 0 is every screen.
+    BarScreen(usize),
+    /// The on-screen keyboard.
+    Keyboard,
     Media(os::media::Cmd),
     Timer(i64),
     Focus,
@@ -447,6 +471,23 @@ pub struct State {
     /// The keyboard language in use, and whether there is another.
     pub layout: String,
     pub layout_many: bool,
+
+    /// The screens there is a bar on: handle, device name, and whether it is the main one.
+    pub monitors: Vec<(isize, String, bool)>,
+    /// Jump lists asked for, by app id.
+    pub jumps: HashMap<String, Vec<os::jumplist::Group>>,
+    pub jump_asked: HashSet<String>,
+    /// What our own sources said last.
+    pub custom: Vec<smooth_core::custom::Reading>,
+    /// The virtual desktops, and the one showing.
+    pub desktops: Vec<smooth_core::desktops::Desktop>,
+    pub desktop_now: String,
+    /// Window → desktop id, as last asked.
+    pub win_desktop: HashMap<isize, String>,
+    /// Which screen's bar the settings show, by its device name; empty is every screen together.
+    pub bar_screen: String,
+    /// A window being dragged by its row in the desktops panel, and the card under the pointer.
+    pub desktop_drag: Option<(isize, Option<String>)>,
 }
 
 impl State {
@@ -531,7 +572,35 @@ impl State {
             autostart: false,
             layout,
             layout_many,
+            monitors: vec![],
+            jumps: Default::default(),
+            jump_asked: Default::default(),
+            custom: vec![],
+            desktops: vec![],
+            desktop_now: String::new(),
+            win_desktop: Default::default(),
+            bar_screen: String::new(),
+            desktop_drag: None,
         }
+    }
+
+    /// This screen's bar: ours, with what that screen does differently laid over it.
+    /// Borrowed when the screen has nothing of its own, so asking costs nothing.
+    pub fn bar_at(&self, monitor: isize) -> std::borrow::Cow<'_, Bar> {
+        let name = self.monitors.iter().find(|(id, _, _)| *id == monitor).map(|(_, n, _)| n.as_str()).unwrap_or("");
+        if self.cfg.bar.screens.contains_key(name) {
+            std::borrow::Cow::Owned(self.cfg.bar.for_screen(name))
+        } else {
+            std::borrow::Cow::Borrowed(&self.cfg.bar)
+        }
+    }
+    /// Whose bar the settings are editing: the profile name of a screen, or none for all of them.
+    pub fn editing_screen(&self) -> Option<String> {
+        (!self.bar_screen.is_empty()).then(|| self.bar_screen.clone())
+    }
+    /// Quiet: do not disturb, or a focus timer running.
+    pub fn quiet(&self) -> bool {
+        self.cfg.alerts.do_not_disturb || self.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none())
     }
     pub fn today(&self) -> Date {
         Date::of(self.now)
@@ -588,7 +657,7 @@ impl State {
     }
     /// Whether the bar of a screen leaves out what is on the others.
     fn own_only(&self, monitor: isize) -> bool {
-        let b = &self.cfg.bar;
+        let b = self.bar_at(monitor);
         b.all_screens && (b.apps_on == AppsOn::Own || b.apps_on == AppsOn::MainAndOwn && monitor != self.main)
     }
     /// The app buttons of one screen.

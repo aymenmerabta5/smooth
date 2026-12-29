@@ -255,15 +255,33 @@ impl App {
     /// Copy it, go back to the window the user was in, and press Ctrl+V there.
     pub fn paste(&mut self, id: u64) {
         let Some(k) = self.st.stash.get(id).map(|i| i.kind.clone()) else { return };
+        self.paste_kind(Some(id), k);
+    }
+    /// The same, with words that are not from the list (an emoji just picked).
+    pub fn paste_text(&mut self, text: String) {
+        self.paste_kind(None, StashKind::Text(text));
+    }
+    fn paste_kind(&mut self, id: Option<u64>, k: StashKind) {
         let to = self.before();
         // Windows does not pass keys on to a program that may do more than we may.
         let blocked = to == 0 || !wins::exists(to) || wins::is_shell(wins::pid(util::hwnd(to))) || wins::elevated(wins::pid(util::hwnd(to))) && !wins::elevated(std::process::id());
         if blocked || self.run.hands_off {
-            return self.copy_item(id);
+            match (id, &k) {
+                (Some(id), _) => return self.copy_item(id),
+                (None, StashKind::Text(t)) if self.copy(t) => {
+                    self.close(true);
+                    self.say(tr("Copied"), "");
+                }
+                _ => {}
+            }
+            return;
         }
-        // Moving up is for when nobody is looking any more.
+        // Moving up is for when nobody is looking any more. What was picked from the list is
+        // already in it; a picked emoji is not made into history.
         self.close(false);
-        self.keep(k.clone());
+        if id.is_some() {
+            self.keep(k.clone());
+        }
         self.pasting = Some(Pasting { what: Some(k), to, since: Instant::now(), there: None });
         self.later(Tick::Paste, 0);
     }

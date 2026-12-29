@@ -34,6 +34,9 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
+            Island::Battery => (340.0, PAD * 2.0 + 30.0 + 92.0 + 64.0),
+            Island::Custom => (380.0, (PAD * 2.0 + 34.0 + (st.custom.len().max(1) as f32 * 60.0 + 20.0)).min(max)),
+            Island::Desktops => (440.0, 300.0),
             Island::Apps => {
                 let n = st.tasks_on(ctx.monitor).len().saturating_sub(ctx.apps).max(1);
                 (n.min(5) as f32 * 84.0 + 24.0, (n.div_ceil(5) as f32 * 86.0 + 24.0).min(max))
@@ -131,6 +134,8 @@ pub fn draw(ui: &mut Ui, w: &What) {
             ui.button(a.cut_top(34.0), None, tr("Free up space"), Kind::Normal, Act::Url("ms-settings:storagesense".into()));
         }
         Island::Ai => limits(ui, a),
+        Island::Battery => battery_panel(ui, a),
+        Island::Custom => custom_panel(ui, a),
         Island::Github => github(ui, a),
         Island::ScreenTime => screen(ui, a),
         Island::Wallpaper => {
@@ -158,6 +163,79 @@ pub fn draw(ui: &mut Ui, w: &What) {
             }
         }
         _ => {}
+    }
+}
+
+fn battery_panel(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    title(ui, &mut a, tr("Battery"), "");
+    let Some(b) = &st.battery else {
+        ui.text(tr("No battery on this computer"), a.cut_top(30.0), 13.0, 400, c.faint);
+        return;
+    };
+    let state = if b.charging {
+        tr("Charging")
+    } else if b.plugged {
+        tr("Plugged in")
+    } else {
+        tr("On battery")
+    };
+    big(ui, &mut a, b.percent as f32 / 100.0, state);
+    let mut lines: Vec<String> = vec![];
+    if let Some(m) = b.minutes {
+        lines.push(if b.charging { tr("{} to full").replace("{}", &span(m as i64 * 60)) } else { tr("{} left").replace("{}", &span(m as i64 * 60)) });
+    }
+    if b.saver {
+        lines.push(tr("Battery saver is on").into());
+    }
+    for line in lines {
+        ui.text(&line, a.cut_top(24.0), 12.5, 400, c.dim);
+    }
+    a.cut_top(6.0);
+    if a.h > 40.0 {
+        ui.button(a.cut_top(34.0), None, tr("Power settings"), Kind::Normal, Act::Url("ms-settings:batterysaver".into()));
+    }
+}
+
+fn custom_panel(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    title(ui, &mut a, tr("My readings"), "");
+    a.cut_top(4.0);
+    if st.custom.is_empty() {
+        ui.text(tr("Nothing to read yet"), a.cut_top(30.0), 13.0, 400, c.faint);
+        a.cut_top(6.0);
+        ui.button(a.cut_top(34.0), None, tr("Add a reading"), Kind::Normal, Act::Open(What::Settings(Page::Ai)));
+        return;
+    }
+    for r in &st.custom {
+        let card = a.cut_top(56.0).inset(0.0, 3.0);
+        ui.card(card);
+        let mut q = card.inset(14.0, 8.0);
+        let value = match (r.value, &r.unit) {
+            (Some(v), u) => format!("{}{}", trim_num(v), u),
+            _ => String::new(),
+        };
+        if !value.is_empty() {
+            ui.right(&value, rect(q.x, q.y, q.w, 20.0), 15.0, 600, c.text);
+        }
+        ui.text(&r.name, rect(q.x, q.y, q.w - 90.0, 20.0), 13.0, 600, c.text);
+        q.cut_top(22.0);
+        if let Some(v) = r.share() {
+            let b = rect(q.x, q.y + 4.0, q.w, 7.0);
+            ui.p.fill(b, 3.5, c.track);
+            ui.p.fill(rect(b.x, b.y, (b.w * v).max(7.0), b.h), 3.5, load_color(&c, v));
+        } else if !r.text.is_empty() {
+            ui.text(&r.text, q, 12.5, 400, c.dim);
+        }
+    }
+}
+
+fn trim_num(v: f64) -> String {
+    let s = if v.fract() == 0.0 && v.abs() < 1e15 { format!("{}", v as i64) } else { format!("{v:.1}") };
+    if smooth_core::i18n::decimal_comma() {
+        s.replace('.', ",")
+    } else {
+        s
     }
 }
 
@@ -492,6 +570,10 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
     let x = h.cut_right(26.0);
     if closes {
         ui.icon_button(x.center(24.0, 24.0), g::CLOSE, &format!("{} {}", tr("Close"), w.title), Act::CloseWindow(w.hwnd));
+        if !w.minimized {
+            let m = h.cut_right(26.0);
+            ui.icon_button(m.center(24.0, 24.0), g::MINUS, &format!("{} {}", tr("Minimize"), w.title), Act::MinimizeWindow(w.hwnd));
+        }
     }
     ui.text(&w.title, h, 12.0, 400, ui.c.text);
     let shot = rect(r.x + 8.0, r.y + 34.0, r.w - 16.0, r.h - 42.0);

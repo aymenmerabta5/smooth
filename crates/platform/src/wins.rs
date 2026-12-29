@@ -312,8 +312,8 @@ pub struct Landing {
     /// What will be seen of it, on the desktop.
     pub seen: Rect,
     /// Its real place, which includes the invisible edges that are there to be grabbed.
-    place: Rect,
-    maximized: bool,
+    pub place: Rect,
+    pub maximized: bool,
 }
 fn from(r: RECT) -> Rect {
     rect(r.left as f32, r.top as f32, (r.right - r.left) as f32, (r.bottom - r.top) as f32)
@@ -393,6 +393,32 @@ pub fn move_to(h: isize, l: &Landing) -> bool {
         true
     }
 }
+/// Where a window is, in desktop pixels, when it is showing normally.
+pub fn window_rect(win: isize) -> Option<(i32, i32, i32, i32)> {
+    unsafe {
+        let w = hwnd(win);
+        if IsIconic(w).as_bool() || IsZoomed(w).as_bool() {
+            return None;
+        }
+        let mut r = RECT::default();
+        GetWindowRect(w, &mut r).ok()?;
+        Some((r.left, r.top, r.right - r.left, r.bottom - r.top))
+    }
+}
+
+/// Put a normal window where it was. `false` when Windows does not allow it.
+pub fn place(win: isize, x: i32, y: i32, w: i32, h: i32) -> bool {
+    unsafe { SetWindowPos(hwnd(win), None, x, y, w.max(1), h.max(1), SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS).is_ok() }
+}
+
+/// The working area of a screen (without the parts other bars keep), in desktop pixels.
+pub fn work_rect(monitor: isize) -> Option<(i32, i32, i32, i32)> {
+    unsafe {
+        let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        GetMonitorInfoW(HMONITOR(monitor as *mut std::ffi::c_void), &mut mi).as_bool().then_some((mi.rcWork.left, mi.rcWork.top, mi.rcWork.right - mi.rcWork.left, mi.rcWork.bottom - mi.rcWork.top))
+    }
+}
+
 fn id_of(m: HMONITOR) -> isize {
     m.0 as isize
 }

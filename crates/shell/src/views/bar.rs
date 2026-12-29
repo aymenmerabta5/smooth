@@ -102,6 +102,35 @@ fn detail(st: &State, i: Island) -> String {
             what + &all.join(", ")
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
+        Island::Battery => st.battery.as_ref().map_or(String::new(), |b| {
+            format!(
+                "{} · {}",
+                percent(b.percent as f32 / 100.0),
+                if b.charging {
+                    tr("Charging")
+                } else if b.plugged {
+                    tr("Plugged in")
+                } else {
+                    tr("On battery")
+                }
+            )
+        }),
+        Island::Custom => st
+            .custom
+            .iter()
+            .map(|r| {
+                let what = match r.value {
+                    Some(v) => format!("{v}{}", r.unit),
+                    None => r.text.clone(),
+                };
+                format!("{} {}", r.name, what)
+            })
+            .collect::<Vec<_>>()
+            .join(", "),
+        Island::Desktops => {
+            let n = st.desktops.iter().position(|d| d.same(&st.desktop_now)).map(|i| i + 1).unwrap_or(1);
+            tr("Desktop {}").replace("{}", &n.to_string())
+        }
         _ => String::new(),
     }
 }
@@ -140,6 +169,9 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
+        Island::Battery => w("Battery"),
+        Island::Custom => w("My readings"),
+        Island::Desktops => Some((tr("Desktops").into(), Act::Toggle(What::Desktops))),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
         Island::Status | Island::Apps | Island::Tray => None,
     }
@@ -261,6 +293,79 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
     f.gap(5.0);
 }
 
+fn battery(f: &mut Flow, st: &State) {
+    let Some(b) = &st.battery else { return };
+    let c = f.c;
+    f.gap(10.0);
+    f.icon(
+        battery_glyph(b),
+        17.0,
+        if b.percent <= 10 && !b.plugged {
+            c.bad
+        } else if b.saver {
+            c.warn
+        } else {
+            c.text
+        },
+    );
+    f.gap(7.0);
+    f.sized(&smooth_core::i18n::percent(b.percent), "88%", 13.0, 600, c.text);
+    f.gap(10.0);
+}
+
+fn desktops(f: &mut Flow, st: &State) {
+    if st.desktops.is_empty() {
+        return;
+    }
+    let c = f.c;
+    f.gap(10.0);
+    for (n, d) in st.desktops.iter().enumerate() {
+        let here = d.same(&st.desktop_now);
+        let label = d.label(n + 1);
+        let id = d.id.clone();
+        f.add(24.0, |ui, r| {
+            let q = r.center(19.0, 19.0);
+            ui.p.fill(q, 6.0, if here { c.accent } else { c.track });
+            ui.center(&label, q, 10.5, 600, if here { c.text } else { c.dim });
+            let name = tr("Desktop {}").replace("{}", &(n + 1).to_string());
+            let s = ui.spot(q, &name, 6.0, Act::DesktopSwitch(id));
+            s.role = Role::Radio(here);
+        });
+        f.gap(4.0);
+    }
+    f.gap(6.0);
+}
+
+fn custom_readings(f: &mut Flow, st: &State) {
+    let c = f.c;
+    f.gap(10.0);
+    let mut any = false;
+    for r in &st.custom {
+        f.gap(if any { 12.0 } else { 0.0 });
+        any = true;
+        match r.share() {
+            Some(v) => {
+                f.add(20.0, |ui, rr| ui.p.ring(rr.cx(), rr.cy(), 8.5, 3.0, v, load_color(&c, v), load_track(&c, v)));
+                f.gap(7.0);
+                f.sized(&percent(v), "88%", 13.0, 600, c.text);
+            }
+            None => {
+                if let Some(v) = r.value {
+                    f.text(&format!("{}{}", v, r.unit), 13.0, 600, c.text);
+                } else {
+                    f.text(&r.text, 12.5, 400, c.dim);
+                }
+            }
+        }
+    }
+    if !any {
+        f.icon(g::BOLT, 14.0, c.dim);
+        f.gap(7.0);
+        f.text(tr("My readings"), 12.5, 400, c.dim);
+    }
+    f.gap(10.0);
+}
+
 fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     let c = f.c;
     let day = Date::of(st.now);
@@ -268,6 +373,9 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Pill => return pill(f, st),
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
+        Island::Battery => return battery(f, st),
+        Island::Desktops => return desktops(f, st),
+        Island::Custom => return custom_readings(f, st),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
         Island::Status => {
             f.gap(6.0);
@@ -299,6 +407,10 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 }
                 if !st.in_use.camera.is_empty() {
                     f.icon(g::CAMERA, 13.0, c.good);
+                    f.gap(7.0);
+                }
+                if st.quiet() {
+                    f.icon(g::BELL, 13.0, c.dim);
                     f.gap(7.0);
                 }
                 f.icon(net_glyph(st), 15.0, if st.net.online { c.text } else { c.dim });
@@ -465,7 +577,7 @@ pub fn level_color(c: &Palette, level: u8) -> Color {
 
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let c = f.c;
-    let icon = st.cfg.bar.icon_size;
+    let icon = st.bar_at(ctx.monitor).icon_size.max(if st.cfg.general.touch { 32.0 } else { 0.0 });
     f.gap(5.0);
     f.add(SLOT, |ui, r| {
         let a = r.center(36.0, 32.0);
@@ -482,7 +594,8 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             let on = t.windows.contains(&st.active);
             let alert = st.alert(t);
             let open = if t.windows.is_empty() { String::new() } else { format!(", {}", plural(t.windows.len() as u64, "window", "windows")) };
-            let s = ui.spot(r.center(38.0, 34.0), &format!("{name}{open}"), 11.0, Act::App(t.id.clone()));
+            let touched = ui.st.cfg.general.touch;
+            let s = ui.spot(r.center(if touched { 41.0 } else { 38.0 }, if touched { 39.0 } else { 34.0 }), &format!("{name}{open}"), 11.0, Act::App(t.id.clone()));
             s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
             s.tip = Some(name.clone());
             s.drag = Some(t.id.clone());
@@ -567,10 +680,10 @@ fn pill(f: &mut Flow, st: &State) {
             f.icon(g::SHIELD, 17.0, c.warn);
             f.gap(12.0);
             let (title, sub) = (tr("Waiting for your permission"), tr("Click to open the prompt"));
-            let w = f.sh.measure(&title, 13.5, 600, None).0.max(f.sh.measure(&sub, 12.5, 400, None).0).clamp(150.0, 330.0).ceil() + 2.0;
+            let w = f.sh.measure(title, 13.5, 600, None).0.max(f.sh.measure(sub, 12.5, 400, None).0).clamp(150.0, 330.0).ceil() + 2.0;
             f.add(w, |ui, r| {
-                ui.text(&title, rect(r.x, 11.0, r.w, 20.0), 13.5, 600, c.text);
-                ui.text(&sub, rect(r.x, 31.0, r.w, 18.0), 12.5, 400, c.dim);
+                ui.text(title, rect(r.x, 11.0, r.w, 20.0), 13.5, 600, c.text);
+                ui.text(sub, rect(r.x, 31.0, r.w, 18.0), 12.5, 400, c.dim);
             });
             f.gap(16.0);
         }
@@ -579,7 +692,16 @@ fn pill(f: &mut Flow, st: &State) {
             f.add(8.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent));
             f.gap(9.0);
             f.text(&greeting(st), 13.5, 600, c.text);
-            f.gap(20.0);
+            if st.quiet() {
+                let focus = st.timer.as_ref().is_some_and(|t| t.focus);
+                f.gap(10.0);
+                f.icon(g::BELL, 13.0, c.dim);
+                f.gap(6.0);
+                f.text(if focus { tr("Focus") } else { tr("Quiet") }, 12.5, 400, c.dim);
+                f.gap(16.0);
+            } else {
+                f.gap(20.0);
+            }
         }
         Pill::Agents => {
             let list = st.busy_agents();

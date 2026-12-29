@@ -105,6 +105,9 @@ pub enum Island {
     Wallpaper,
     Tray,
     ShowDesktop,
+    Battery,
+    Desktops,
+    Custom,
 }
 
 impl Island {
@@ -122,6 +125,9 @@ impl Island {
         Island::Wallpaper,
         Island::Tray,
         Island::ShowDesktop,
+        Island::Battery,
+        Island::Desktops,
+        Island::Custom,
     ];
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
@@ -142,6 +148,7 @@ pub struct Config {
     pub games: Games,
     pub feeds: Feeds,
     pub ai: Ai,
+    pub windows: WindowsCfg,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -157,6 +164,8 @@ pub struct General {
     pub media_keys: bool,
     /// Win+V opens our list of copied things.
     pub clips_key: bool,
+    /// Big touch targets: larger icons and spots, and a long press opens the menu of an icon.
+    pub touch: bool,
     pub clock: Clock,
     pub week_starts_monday: bool,
     pub welcomed: bool,
@@ -206,6 +215,22 @@ pub struct Bar {
     pub start_pins: Option<Vec<String>>,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
+    /// A different bar on one screen, by the device name of that screen (`\\.\DISPLAY1`).
+    /// Only what is set here differs from the bar above.
+    pub screens: BTreeMap<String, BarProfile>,
+}
+
+/// What one screen's bar may do differently from the others. Nothing set, nothing different.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BarProfile {
+    pub order: Option<Vec<Island>>,
+    pub edge: Option<Edge>,
+    pub hide: Option<Hide>,
+    pub apps_on: Option<AppsOn>,
+    pub icon_size: Option<f32>,
+    pub floating_panels: Option<bool>,
+    pub reserve_space: Option<bool>,
 }
 
 impl Bar {
@@ -282,6 +307,59 @@ pub struct Feeds {
     pub github: String,
     pub calendars: Vec<String>,
     pub clipboard: bool,
+    /// Files, https addresses and `cmd:` commands with readings of one's own, for the custom island.
+    pub custom: Vec<String>,
+}
+
+/// Where a window was, so it can be put back when its program opens it again.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Place {
+    pub app: String,
+    pub title: String,
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+    /// The device name of the screen it was on; empty means any.
+    pub screen: String,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WindowsCfg {
+    /// Put a window back where it was the last time.
+    #[serde(default = "default_true")]
+    pub remember_places: bool,
+    pub places: Vec<Place>,
+}
+
+impl WindowsCfg {
+    /// The place kept for a window of this program with this title, if it is a sane one.
+    pub fn find(&self, app: &str, title: &str) -> Option<&Place> {
+        self.places.iter().rev().find(|p| p.app == app && p.title == title && p.w > 0 && p.h > 0)
+    }
+    /// Keep where a window is now. The newest word of a window wins, and the list stays short.
+    pub fn remember(&mut self, place: Place) {
+        if place.app.is_empty() || place.title.is_empty() || place.w <= 0 || place.h <= 0 {
+            return;
+        }
+        self.places.retain(|p| !(p.app == place.app && p.title == place.title));
+        self.places.push(place);
+        while self.places.len() > 200 {
+            self.places.remove(0);
+        }
+    }
+}
+
+impl Default for WindowsCfg {
+    fn default() -> Self {
+        Self { remember_places: true, places: vec![] }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -313,6 +391,7 @@ impl Default for General {
             alt_tab: true,
             media_keys: true,
             clips_key: true,
+            touch: false,
             clock: Clock::Auto,
             week_starts_monday: true,
             welcomed: false,
@@ -356,7 +435,52 @@ impl Default for Bar {
             icons: BTreeMap::new(),
             start_pins: None,
             tray_pins: vec![],
+            screens: BTreeMap::new(),
         }
+    }
+}
+
+impl Bar {
+    /// This screen's bar: ours, with what that screen does differently laid over it.
+    pub fn for_screen(&self, screen: &str) -> Bar {
+        let Some(p) = self.screens.get(screen) else { return self.clone() };
+        let mut bar = self.clone();
+        bar.screens.clear();
+        if let Some(order) = &p.order {
+            let mut order = order.clone();
+            let mut seen = std::collections::HashSet::new();
+            order.retain(|i| seen.insert(*i));
+            for (must, at) in [(Island::Pill, order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
+                if !order.contains(&must) {
+                    order.insert(at.min(order.len()), must);
+                }
+            }
+            bar.order = order;
+        }
+        if let Some(edge) = p.edge {
+            bar.edge = edge;
+        }
+        if let Some(hide) = p.hide {
+            bar.hide = hide;
+        }
+        if let Some(apps_on) = p.apps_on {
+            bar.apps_on = apps_on;
+        }
+        if let Some(size) = p.icon_size.filter(|s| s.is_finite()) {
+            bar.icon_size = size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round();
+        }
+        if let Some(floating) = p.floating_panels {
+            bar.floating_panels = floating;
+        }
+        if let Some(reserve) = p.reserve_space {
+            bar.reserve_space = reserve;
+        }
+        bar
+    }
+
+    /// The profile of one screen, made if there is none yet.
+    pub fn screen_mut(&mut self, screen: &str) -> &mut BarProfile {
+        self.screens.entry(screen.to_string()).or_default()
     }
 }
 impl Default for Home {
@@ -386,7 +510,7 @@ impl Default for Games {
 }
 impl Default for Feeds {
     fn default() -> Self {
-        Self { github: String::new(), calendars: vec![], clipboard: true }
+        Self { github: String::new(), calendars: vec![], clipboard: true, custom: vec![] }
     }
 }
 
@@ -435,6 +559,7 @@ impl Config {
             games: section(&t, "games"),
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),
+            windows: section(&t, "windows"),
         };
         c.repair();
         c
@@ -472,6 +597,26 @@ impl Config {
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
+        // One screen's own bar is repaired the way the bar itself is.
+        for p in self.bar.screens.values_mut() {
+            if let Some(order) = &mut p.order {
+                let mut seen = std::collections::HashSet::new();
+                order.retain(|i| seen.insert(*i));
+            }
+            if let Some(size) = p.icon_size {
+                p.icon_size = Some(if size.is_finite() { size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 });
+            }
+        }
+        // Places of windows that no longer make sense go, and the list stays within its bound.
+        self.windows.places.retain(|p| !p.app.is_empty() && !p.title.is_empty() && p.w > 0 && p.h > 0);
+        while self.windows.places.len() > 200 {
+            self.windows.places.remove(0);
+        }
+    }
+
+    /// The bar of the screen with this Windows monitor handle, through what this screen does differently.
+    pub fn bar_for(&self, screen: &str) -> Bar {
+        self.bar.for_screen(screen)
     }
     pub fn load(path: &Path) -> Config {
         let Some(t) = crate::store::read(path) else { return Config::default() };
@@ -575,6 +720,31 @@ mod tests {
         assert!(c.bar.icons.is_empty());
         c.repair();
         assert_eq!(c.bar.hidden_apps, ["b"], "repair is settled");
+    }
+    #[test]
+    fn a_screen_may_differ_from_the_bar() {
+        let mut c = Config::parse("[bar]\nedge = \"bottom\"\norder = [\"pill\", \"status\", \"apps\", \"cpu\"]\n[bar.screens.\"\\\\\\\\.\\\\DISPLAY2\"]\nedge = \"top\"\nhide = \"always\"\n");
+        let other = c.bar_for(r"\\.\DISPLAY2");
+        assert_eq!((other.edge, other.hide), (Edge::Top, Hide::Always));
+        assert_eq!(c.bar_for(r"\\.\DISPLAY1").edge, Edge::Bottom);
+        // The fixed islands survive even a profile that forgot them.
+        c.bar.screen_mut(r"\\.\DISPLAY2").order = Some(vec![Island::Cpu]);
+        let other = c.bar_for(r"\\.\DISPLAY2");
+        for must in [Island::Pill, Island::Status, Island::Apps, Island::Cpu] {
+            assert!(other.order.contains(&must), "{must:?}");
+        }
+    }
+    #[test]
+    fn a_place_is_remembered_once_per_window() {
+        let mut w = WindowsCfg::default();
+        let at = |x| Place { app: "a".into(), title: "t".into(), x, y: 0, w: 100, h: 80, screen: "\\\\.\\DISPLAY1".into() };
+        w.remember(at(1));
+        w.remember(at(2));
+        assert_eq!(w.places.len(), 1);
+        assert_eq!(w.find("a", "t").map(|p| p.x), Some(2));
+        assert!(w.find("a", "other").is_none());
+        w.remember(Place::default());
+        assert_eq!(w.places.len(), 1, "an empty place is not kept");
     }
     #[test]
     fn values_are_clamped() {

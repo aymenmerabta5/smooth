@@ -372,6 +372,86 @@ pub fn launch(id: &str, admin: bool, owner: isize) -> bool {
     }
 }
 
+/// Start an app with these files on its command line, as when files are dropped on its icon.
+/// A shortcut (or a store app whose real program is known) is started by its program, so the
+/// files actually arrive; the AppsFolder path alone would drop them on the floor.
+pub fn launch_with(id: &str, files: &[String]) -> bool {
+    if files.is_empty() || id.starts_with("steam:") {
+        return launch(id, false, 0);
+    }
+    let joined = files.iter().map(|f| quote_arg(f)).collect::<Vec<_>>().join(" ");
+    let direct = id.contains(":\\");
+    if !direct || id.to_lowercase().ends_with(".lnk") {
+        let (target, own_args) = behind(id);
+        if !target.is_empty() {
+            let args = if own_args.is_empty() { joined } else { format!("{own_args} {joined}") };
+            return crate::util::run(&target, &args, false);
+        }
+        if direct {
+            return false;
+        }
+    }
+    let target = if direct { id.to_string() } else { format!("shell:AppsFolder\\{id}") };
+    crate::util::run(&target, &joined, false)
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "opens a real Notepad with a file, the way a drop on its icon does"]
+fn launching_with_a_file_opens_it() {
+    let file = r"E:\Temp\opencode\launch-with-test.txt";
+    std::fs::write(file, "with a file").unwrap();
+    for w in crate::wins::Lister::default().list() {
+        if w.title.contains("launch-with-test") {
+            crate::wins::close(w.hwnd);
+        }
+    }
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    // The program itself, as its icon on the bar would be asked.
+    assert!(launch_with(r"C:\Windows\System32\notepad.exe", &[file.to_string()]));
+    let mut found = false;
+    for _ in 0..50 {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        found = crate::wins::Lister::default().list().iter().any(|w| w.title.contains("launch-with-test"));
+        if found {
+            break;
+        }
+    }
+    assert!(found, "notepad opened the file");
+    for w in crate::wins::Lister::default().list() {
+        if w.title.contains("launch-with-test") {
+            crate::wins::close(w.hwnd);
+        }
+    }
+}
+
+/// One argument for a command line: quoted when it has a space or a quote in it.
+fn quote_arg(s: &str) -> String {
+    if !s.contains([' ', '"', '\t']) {
+        return s.to_string();
+    }
+    let mut out = String::from("\"");
+    let mut backslashes = 0;
+    for c in s.chars() {
+        match c {
+            '\\' => backslashes += 1,
+            '"' => {
+                out.push_str(&"\\".repeat(backslashes * 2 + 1));
+                out.push('"');
+                backslashes = 0;
+            }
+            _ => {
+                out.push_str(&"\\".repeat(backslashes));
+                backslashes = 0;
+                out.push(c);
+            }
+        }
+    }
+    out.push_str(&"\\".repeat(backslashes * 2));
+    out.push('"');
+    out
+}
+
 /// What is pinned to the Windows taskbar, in its order.
 pub fn taskbar_pins() -> Vec<Shortcut> {
     let blob = reg_bytes(HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Explorer\Taskband", "Favorites").unwrap_or_default();

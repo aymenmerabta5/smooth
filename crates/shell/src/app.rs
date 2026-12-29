@@ -23,7 +23,7 @@ use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
 use smooth_platform::{audio, keys, media, net, notify, power, taskbar, tray, util, wins};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::Ordering::Relaxed;
@@ -83,6 +83,10 @@ pub enum Tick {
     TrayClick,
     /// Give a tray app time to take focus or finish exiting.
     TrayMenu,
+    /// A touch press held long enough means its second act.
+    LongPress,
+    /// Put new windows where they were last time.
+    Places,
 }
 
 struct TrayMenu {
@@ -150,6 +154,9 @@ pub struct Run {
     /// Only on these screens: the first is bit 0. None of them means whatever the settings say.
     pub screens: u32,
 }
+
+/// Windows being put back where they were: when the reprieve ends, and the rect they appeared at.
+type Settling = HashMap<isize, (Instant, (i32, i32, i32, i32))>;
 
 pub struct App {
     pub gfx: Rc<Gfx>,
@@ -231,6 +238,20 @@ pub struct App {
     apps_at: Option<Instant>,
     /// How long to wait before each further look at them, the next one last.
     apps_again: Vec<u64>,
+    /// Windows seen in the last list; ones not in it are new.
+    seen_windows: HashSet<isize>,
+    /// New windows to put where they were, once they have settled.
+    places_pending: Vec<(isize, i32, i32, i32, i32)>,
+    /// How many rounds of putting them there are running.
+    places_round: u8,
+    /// Windows being put back where they were, with the rect they appeared at; their places
+    /// are not written down meanwhile, and a rect that is neither is the user's own doing.
+    places_settling: Settling,
+    /// Windows just appeared, with the title they first had and when; their place is looked
+    /// up once the title settles.
+    places_fresh: HashMap<isize, (String, Instant)>,
+    /// The last window of each app that had the keyboard.
+    pub last_by_app: HashMap<String, isize>,
     /// About updates, from one run to the next.
     memory: Memory,
     /// The pins the order of the apps was made for.
@@ -240,6 +261,16 @@ pub struct App {
 
 pub fn file(name: &str) -> PathBuf {
     util::data_dir().join(name)
+}
+
+/// The app id a place is kept under: the window's own model id when it has one, which does not
+/// change when the apps are known or not yet, unlike the id the task list gives it.
+fn stable_app(w: &wins::Win, owner: &str) -> String {
+    if !w.aumid.is_empty() {
+        w.aumid.clone()
+    } else {
+        owner.to_string()
+    }
 }
 
 fn power_source_changed(before: Option<power::Battery>, after: Option<power::Battery>) -> bool {
@@ -334,6 +365,12 @@ impl App {
             reveal: false,
             apps_at: None,
             apps_again: vec![],
+            seen_windows: HashSet::new(),
+            places_pending: vec![],
+            places_round: 0,
+            places_settling: HashMap::new(),
+            places_fresh: HashMap::new(),
+            last_by_app: HashMap::new(),
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
             quit: false,
@@ -499,7 +536,7 @@ impl App {
             _ => None,
         };
         let measured = |i: &Island| matches!(i, Island::Memory | Island::Cpu | Island::Disk | Island::Network);
-        let stats = widget.is_some_and(|i| measured(&i)) || bar && self.st.cfg.bar.order.iter().any(measured);
+        let stats = widget.is_some_and(|i| measured(&i)) || bar && self.screens.iter().any(|s| self.st.bar_at(s.m.id).order.iter().any(measured));
         if stats && !self.waiting(Tick::Stats) {
             // Real numbers as soon as possible: the processor's load needs two looks.
             self.after(
@@ -570,7 +607,7 @@ impl App {
                     _ => None,
                 };
                 let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
-                let disk_bar = bar && self.st.cfg.bar.order.contains(&Island::Disk);
+                let disk_bar = bar && self.screens.iter().any(|s| self.st.bar_at(s.m.id).order.contains(&Island::Disk));
                 let ask = StatsAsk {
                     disks: widget == Some(Island::Disk) || disk_bar,
                     disk_activity: widget == Some(Island::Disk) || disk_bar && self.st.cfg.bar.disk == DiskShows::Activity,
@@ -623,6 +660,8 @@ impl App {
                         self.dirty |= topic::CLOCK;
                     }
                 }
+                self.poll_desktops(false);
+                self.snapshot_places();
                 self.look_around();
                 self.after(Tick::Look, 2000);
             }
@@ -690,8 +729,17 @@ impl App {
             }
             Tick::Limits => {
                 jobs::limits(&self.link, &self.st.cfg.ai);
-                self.after(Tick::Limits, if self.st.cfg.bar.order.contains(&Island::Ai) { 60_000 } else { 600_000 });
+                if !self.st.cfg.feeds.custom.is_empty() {
+                    jobs::custom(&self.link, &self.st.cfg.feeds.custom.clone());
+                }
+                let own = self.screens.iter().any(|s| {
+                    let o = &self.st.bar_at(s.m.id).order;
+                    o.contains(&Island::Ai) || o.contains(&Island::Custom)
+                });
+                self.after(Tick::Limits, if own { 60_000 } else { 600_000 });
             }
+            Tick::LongPress => self.long_press(),
+            Tick::Places => self.apply_places(),
             Tick::Agents if self.st.cfg.alerts.agents != Agents::Off => {
                 let now = smooth_platform::agents::root().and_then(|r| smooth_platform::agents::stamp(&r));
                 if now != self.agents_at {
@@ -828,7 +876,7 @@ impl App {
             }
             Ev::Call(Call::Quit) => self.quit(),
             Ev::Call(Call::Show) => self.open(What::Settings(Page::General), None, None),
-            Ev::Drop(h, files, text) => self.dropped(h, files, text),
+            Ev::Drop(h, files, text, at) => self.dropped(h, files, text, at),
             Ev::Drag(h, at) => self.dragged(h, at),
             Ev::Ask(h, n, a) => self.asked(h, n, a),
             e => self.input(e),
@@ -937,6 +985,9 @@ impl App {
             return;
         }
         self.last_app = h;
+        if let Some(id) = self.st.owner.get(&h).cloned() {
+            self.last_by_app.insert(id, h);
+        }
         if self.st.active != h {
             self.screen_time();
             self.st.active = h;
@@ -1062,6 +1113,8 @@ impl App {
                 if st.apps == v {
                     return;
                 }
+                st.jumps.clear();
+                st.jump_asked.clear();
                 let gone: Vec<String> = st.apps.iter().map(|a| a.id.clone()).filter(|id| !v.iter().any(|a| a.id == *id)).collect();
                 if !gone.is_empty() {
                     let mut icons = st.icons.borrow_mut();
@@ -1153,6 +1206,26 @@ impl App {
                 }
                 self.limits();
             }
+            Msg::Jump(id, groups) => {
+                st.jumps.insert(id, groups);
+                self.dirty |= topic::VIEW;
+            }
+            Msg::Custom(readings) => {
+                if st.custom != readings {
+                    st.custom = readings;
+                    self.dirty |= topic::LIMITS;
+                }
+            }
+            Msg::OcrText(text) => match text {
+                Some(t) if !t.trim().is_empty() => {
+                    let t = t.trim().to_string();
+                    if self.copy(&t) {
+                        self.keep(StashKind::Text(t.clone()));
+                        self.say(tr("Text copied"), t.lines().next().unwrap_or(""));
+                    }
+                }
+                _ => self.say(tr("No text could be read"), ""),
+            },
             Msg::Release(a) => self.newest(a),
             Msg::Fetched(v) => {
                 if st.update.busy() {
@@ -1276,6 +1349,7 @@ impl App {
         }
         self.st.monitor = self.screens.first().map_or(0, |s| s.m.id);
         self.st.main = self.st.monitor;
+        self.st.monitors = self.screens.iter().map(|s| (s.m.id, s.m.name.clone(), s.m.primary)).collect();
         let px = if self.screens.iter().any(|s| s.scale > 1.55) { 96 } else { 64 };
         if crate::icons::SIZE.swap(px, Relaxed) != px {
             self.st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));
@@ -1383,9 +1457,11 @@ impl App {
     /// Keep maximised windows off the bar, or keep an eye on whether they reach it.
     fn reserve(&mut self) {
         let c = &self.st.cfg;
-        wins::FOLLOW.store(c.bar.hide == Hide::Covered, Relaxed);
-        let on = c.bar.reserve_space && c.bar.hide == Hide::Never && c.general.replace_taskbar && !self.run.trial;
+        let bases = c.general.replace_taskbar && !self.run.trial;
+        wins::FOLLOW.store(self.screens.iter().any(|s| self.st.bar_at(s.m.id).hide == Hide::Covered), Relaxed);
         for s in &mut self.screens {
+            let bar = self.st.bar_at(s.m.id);
+            let on = bases && bar.reserve_space && bar.hide == Hide::Never;
             s.reserve(&self.st, on);
         }
     }
@@ -1463,7 +1539,8 @@ impl App {
             // Its picture was looked for while there was no window to ask.
             self.to.loader.load(t.id.clone(), t.windows.first().copied());
         }
-        if tasks != st.tasks || list != st.wins {
+        let changed = tasks != st.tasks || list != st.wins;
+        if changed {
             self.dirty |= topic::APPS;
         }
         st.attention.retain(|h| owner.contains_key(h));
@@ -1477,6 +1554,51 @@ impl App {
         }
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
         self.activated();
+        // Windows that just appeared go back where they were last time, once they settled.
+        // A window's title takes a moment to become what it will be (the file it opened), so
+        // the place is only looked up once the title changed or a little time passed.
+        {
+            let fresh: Vec<isize> = self.st.wins.iter().filter(|w| !w.minimized && !w.topmost && !self.seen_windows.contains(&w.hwnd)).map(|w| w.hwnd).collect();
+            self.seen_windows.retain(|h| self.st.wins.iter().any(|w| w.hwnd == *h));
+            for w in &self.st.wins {
+                self.seen_windows.insert(w.hwnd);
+            }
+            if self.st.cfg.windows.remember_places {
+                for h in &fresh {
+                    if let Some(w) = self.st.wins.iter().find(|w| w.hwnd == *h) {
+                        self.places_fresh.insert(*h, (w.title.clone(), Instant::now()));
+                    }
+                }
+                self.places_fresh.retain(|h, _| self.st.wins.iter().any(|w| w.hwnd == *h));
+                let waiting: Vec<isize> = self.places_fresh.keys().copied().collect();
+                let mut wanted = false;
+                for h in waiting {
+                    let Some((first_title, since)) = self.places_fresh.get(&h).cloned() else { continue };
+                    let Some(w) = self.st.wins.iter().find(|w| w.hwnd == h) else {
+                        self.places_fresh.remove(&h);
+                        continue;
+                    };
+                    if w.title == first_title && since.elapsed() < Duration::from_millis(2500) {
+                        continue;
+                    }
+                    self.places_fresh.remove(&h);
+                    let Some(owner) = self.st.owner.get(&h).cloned() else { continue };
+                    let app = stable_app(w, &owner);
+                    let Some(p) = self.st.cfg.windows.find(&app, &w.title).cloned() else { continue };
+                    let screen_ok = p.screen.is_empty() || self.st.monitors.iter().any(|(id, n, _)| *id == w.monitor && *n == p.screen);
+                    if screen_ok && !self.places_pending.iter().any(|(x, ..)| *x == h) {
+                        self.places_pending.push((h, p.x, p.y, p.w, p.h));
+                        let at = wins::window_rect(h).unwrap_or((p.x, p.y, p.w, p.h));
+                        self.places_settling.insert(h, (Instant::now() + Duration::from_secs(10), at));
+                        wanted = true;
+                    }
+                }
+                if wanted {
+                    self.places_round = 0;
+                    self.after(Tick::Places, 800);
+                }
+            }
+        }
         // The last window of the app that is being looked at is gone, so there is nothing to look at.
         if matches!(self.panel(), Some(What::Windows(id)) if !self.st.owner.values().any(|o| o == id)) {
             self.close(!self.soft);
@@ -1502,7 +1624,7 @@ impl App {
         for s in &self.screens {
             let behind_desktop = |h| desktop.as_ref().is_some_and(|d| d.hides(h, &s.m));
             let reaches = |w: &wins::Win| !w.minimized && !behind_desktop(w.hwnd) && wins::reaches(w.hwnd, s.m.id, s.area(&self.st));
-            if self.st.cfg.bar.hide == Hide::Covered && self.st.wins.iter().any(reaches) {
+            if self.st.bar_at(s.m.id).hide == Hide::Covered && self.st.wins.iter().any(reaches) {
                 self.reached.push(s.m.id);
             }
             // What is in front on that screen decides, not only what has the keyboard.
@@ -1557,7 +1679,7 @@ impl App {
             let full = self.covered.contains(&id) || self.game && self.covered.is_empty();
             self.screens[n].keep_off(&self.st, full);
             let s = &self.screens[n];
-            let away = full || self.st.cfg.bar.hide == Hide::Always || self.reached.contains(&id);
+            let away = full || self.st.bar_at(id).hide == Hide::Always || self.reached.contains(&id);
             // It does not leave from under the pointer, except for something that is full screen.
             if away && !full && s.side == Side::Here && self.revealed.is_none() && self.near(s) {
                 self.revealed = Some(id);
@@ -1608,7 +1730,7 @@ impl App {
     /// How far the pointer is from the edge the bar is at, if it is on that screen.
     pub fn depth(&self, s: &Overlay) -> Option<i32> {
         let (x, y) = self.pointer();
-        (util::monitor_at(x, y) == s.m.id).then_some(if self.st.cfg.bar.edge == Edge::Bottom { s.m.y + s.m.h - y } else { y - s.m.y })
+        (util::monitor_at(x, y) == s.m.id).then_some(if self.st.bar_at(s.m.id).edge == Edge::Bottom { s.m.y + s.m.h - y } else { y - s.m.y })
     }
     /// Where along the bar the pointer is, if it is on that screen.
     fn along(&self, s: &Overlay) -> Option<f32> {
@@ -1620,6 +1742,104 @@ impl App {
     }
     fn near(&self, s: &Overlay) -> bool {
         self.depth(s).is_some_and(|d| (d as f32) < 80.0 * s.scale)
+    }
+
+    /// Ask Windows about its desktops, where anything shows them.
+    pub fn poll_desktops(&mut self, force: bool) {
+        let wanted = force || self.panel() == Some(&What::Desktops) || self.screens.iter().any(|s| self.st.bar_at(s.m.id).order.contains(&Island::Desktops));
+        if !wanted {
+            return;
+        }
+        // A failure here is usually the manager being forgotten after an error, with its
+        // thirty seconds of patience: what is known stays shown until a real answer replaces it.
+        let Some((list, now)) = os::vdm::list() else { return };
+        keys::DESKTOPS.store(true, Relaxed);
+        let changed = list != self.st.desktops || now != self.st.desktop_now;
+        if changed {
+            let mut map: HashMap<isize, String> = HashMap::new();
+            for w in &self.st.wins {
+                if let Some(d) = os::vdm::window_desktop(w.hwnd) {
+                    map.insert(w.hwnd, d);
+                }
+            }
+            self.st.win_desktop = map;
+        }
+        if changed {
+            (self.st.desktops, self.st.desktop_now) = (list, now);
+            self.dirty |= topic::VIEW | topic::APPS;
+        }
+    }
+
+    /// Write down where the windows are. Called on every look: a window moved by its own
+    /// program or another one does not announce itself the way a drag does, and reading the
+    /// rectangles of the windows there are costs less than the look around already does.
+    /// Nothing is written unless a place actually changed.
+    fn snapshot_places(&mut self) {
+        if !self.st.cfg.windows.remember_places {
+            return;
+        }
+        self.places_settling.retain(|_, (until, _)| *until > Instant::now());
+        // Two windows with the same name have no place of their own to tell apart; writing
+        // either down would have them take each other's place in turn.
+        let mut shared: HashMap<(String, String), usize> = HashMap::new();
+        for w in &self.st.wins {
+            if let Some(app) = self.st.owner.get(&w.hwnd) {
+                *shared.entry((stable_app(w, app), w.title.clone())).or_default() += 1;
+            }
+        }
+        let mut found = vec![];
+        for w in &self.st.wins {
+            if w.minimized || w.topmost || self.places_settling.contains_key(&w.hwnd) || self.places_fresh.contains_key(&w.hwnd) {
+                continue;
+            }
+            let Some(app) = self.st.owner.get(&w.hwnd) else { continue };
+            let app = stable_app(w, app);
+            if shared.get(&(app.clone(), w.title.clone())).is_some_and(|n| *n > 1) {
+                continue;
+            }
+            let Some((x, y, ww, hh)) = wins::window_rect(w.hwnd) else { continue };
+            let screen = self.st.monitors.iter().find(|(id, _, _)| *id == w.monitor).map(|(_, n, _)| n.clone()).unwrap_or_default();
+            found.push(smooth_core::config::Place { app, title: w.title.clone(), x, y, w: ww, h: hh, screen });
+        }
+        let mut changed = false;
+        for p in found {
+            if self.st.cfg.windows.find(&p.app, &p.title) != Some(&p) {
+                self.st.cfg.windows.remember(p);
+                changed = true;
+            }
+        }
+        if changed {
+            self.unsaved.config = true;
+            self.after(Tick::Save, 800);
+        }
+    }
+
+    /// Put new windows where they were the last time. A few times over a few seconds: a program
+    /// may still be putting itself where it thinks it belongs when the first try comes.
+    fn apply_places(&mut self) {
+        let pending = std::mem::take(&mut self.places_pending);
+        let mut again = vec![];
+        for (h, x, y, w, hh) in pending {
+            // Moved by the user meanwhile (neither where it appeared nor where it is going)? Then it stays.
+            let user_moved = wins::window_rect(h).is_some_and(|r| r != (x, y, w, hh) && self.places_settling.get(&h).is_some_and(|(_, at)| r != *at));
+            if user_moved {
+                self.places_settling.remove(&h);
+                continue;
+            }
+            if wins::exists(h) && wins::window_rect(h).is_some_and(|r| r != (x, y, w, hh)) {
+                wins::place(h, x, y, w, hh);
+                again.push((h, x, y, w, hh));
+            }
+        }
+        let round = self.places_round;
+        if !again.is_empty() && round < 2 {
+            self.places_round = round + 1;
+            self.places_pending = again;
+            self.after(Tick::Places, [1800, 3200][round as usize]);
+            return;
+        }
+        self.places_round = 0;
+        self.after(Tick::Windows, 150);
     }
 
     fn power(&mut self) -> bool {
@@ -1681,13 +1901,13 @@ impl App {
         let island = match &what {
             What::Widget(i) => *i,
             What::Weather | What::Quick(_) => Island::Status,
-            What::Start if self.st.cfg.bar.floating_panels => Island::Apps,
+            What::Start if self.st.bar_at(monitor).floating_panels => Island::Apps,
             What::Windows(_) => Island::Apps,
             _ => Island::Pill,
         };
         let from = from.or_else(|| {
             let s = self.screen(monitor)?;
-            if !self.st.cfg.bar.floating_panels || crate::overlay::panel_owner(&what).is_none() {
+            if !self.st.bar_at(monitor).floating_panels || crate::overlay::panel_owner(&what).is_none() {
                 return s.island(island).or_else(|| s.island(Island::Pill));
             }
             // Keyboard shortcuts and deeper Quick settings pages use the same button as a click.
@@ -1776,6 +1996,12 @@ impl App {
                 }
             }
             What::Update if self.st.update.release.is_none() => self.look_for_update(),
+            What::Emoji => {
+                self.st.drafts.insert(Field::Emoji, TextBox::default());
+                self.set_field(Some(Field::Emoji));
+            }
+            What::Desktops => self.poll_desktops(true),
+            What::Widget(Island::Custom) => self.after(Tick::Limits, 0),
             What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
             What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
             What::Widget(Island::ScreenTime) => {
@@ -1888,7 +2114,7 @@ impl App {
         self.dirty |= topic::NOTES;
     }
     pub fn quiet(&self) -> bool {
-        self.st.cfg.alerts.do_not_disturb || self.st.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none())
+        self.st.quiet()
     }
     /// Let the pill say something.
     pub fn toast(&mut self, n: notify::Note) {

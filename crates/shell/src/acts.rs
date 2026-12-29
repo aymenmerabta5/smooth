@@ -41,8 +41,11 @@ impl App {
             Act::None | Act::Slide(_) => {}
             Act::Open(What::Menu(m)) => {
                 // A menu of the bar has nothing to do with the panel that is open next to it.
-                if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
+                if matches!(at.slot, Slot::Bar(i) if self.shown.panel.as_ref().is_some_and(|p| grows_from(&self.st, &p.what, p.monitor) != Some(i))) {
                     self.close(false);
+                }
+                if let Menu::App(id) | Menu::StartApp(id) = &m {
+                    self.ask_jump(id);
                 }
                 self.open_menu(What::Menu(m), at.monitor, at.x, at.y)
             }
@@ -56,7 +59,7 @@ impl App {
                 if self.is_open(&w, at.monitor) && !self.soft {
                     self.close(true)
                 } else {
-                    let from = (self.st.cfg.bar.floating_panels && panel_owner(&w).is_some() || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
+                    let from = (self.st.bar_at(at.monitor).floating_panels && panel_owner(&w).is_some() || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
                     self.open(w, Some(at.monitor), from)
                 }
             }
@@ -130,6 +133,13 @@ impl App {
             }
             Act::Window(h) | Act::Consent(h) => {
                 self.close(false);
+                // A window on another desktop is reached by going there first. Pinned windows
+                // (on every desktop) report an id that is no desktop's: they are reached as they are.
+                if let Some(d) = self.st.win_desktop.get(&h).cloned() {
+                    if self.st.desktops.iter().any(|x| x.same(&d) && !x.same(&self.st.desktop_now)) {
+                        smooth_platform::vdm::switch(&d);
+                    }
+                }
                 if wins::exists(h) {
                     wins::activate(h);
                 }
@@ -141,6 +151,69 @@ impl App {
                 self.after(Tick::Windows, 200);
             }
             Act::ShowDesktop => self.show_desktop(),
+            Act::MinimizeWindow(h) => {
+                wins::minimize(h);
+                self.dirty |= topic::ALL;
+                self.after(Tick::Windows, 200);
+            }
+            Act::JumpLaunch(app, target, args) => {
+                self.expect();
+                self.close(false);
+                // A document goes to the app it came from when that app is a plain program;
+                // anything else keeps the default handler of Windows.
+                let via = self.st.app(&app).filter(|a| a.target.contains(":\\")).map(|a| a.id.clone());
+                util::thread("jump list", move || {
+                    if !args.is_empty() {
+                        util::run(&target, &args, false);
+                    } else if let Some(id) = via {
+                        if !apps::launch_with(&id, std::slice::from_ref(&target)) {
+                            util::open(&target);
+                        }
+                    } else {
+                        util::open(&target);
+                    }
+                });
+            }
+            Act::MoveToDesktop(h, id) => {
+                if smooth_platform::vdm::move_window(h, &id) {
+                    self.st.win_desktop.insert(h, id);
+                }
+                self.dirty |= topic::VIEW;
+                self.after(Tick::Windows, 200);
+            }
+            Act::DesktopSwitch(id) => {
+                self.close(false);
+                smooth_platform::vdm::switch(&id);
+                self.after(Tick::Look, 250);
+            }
+            Act::DesktopCreate => {
+                smooth_platform::vdm::create();
+                self.after(Tick::Look, 250);
+                self.dirty |= topic::VIEW;
+            }
+            Act::DesktopRemove(id) => {
+                let fallback =
+                    self.st.desktops.iter().find(|d| !d.same(&id) && d.same(&self.st.desktop_now)).or_else(|| self.st.desktops.iter().find(|d| !d.same(&id))).map(|d| d.id.clone()).unwrap_or_default();
+                if !fallback.is_empty() && smooth_platform::vdm::remove(&id, &fallback) {
+                    self.after(Tick::Look, 250);
+                }
+                self.dirty |= topic::VIEW;
+            }
+            Act::Emoji(text) => self.paste_text(text),
+            Act::OcrText(path) => jobs::ocr(&self.link, path),
+            Act::BarScreen(n) => {
+                self.st.bar_screen = if n == 0 { String::new() } else { self.st.monitors.get(n - 1).map(|(_, name, _)| name.clone()).unwrap_or_default() };
+                self.dirty |= topic::VIEW;
+            }
+            Act::Keyboard => {
+                self.close(false);
+                util::thread("keyboard", move || {
+                    let pf = std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".into());
+                    if !util::open(&format!(r"{pf}\Common Files\microsoft shared\ink\TabTip.exe")) {
+                        util::open("osk.exe");
+                    }
+                });
+            }
             Act::CloseWindow(h) => {
                 wins::close(h);
                 self.st.wins.retain(|x| x.hwnd != h);
@@ -524,6 +597,16 @@ impl App {
             apps::launch(&id, admin, owner);
         });
     }
+    /// Ask once what an app's jump list holds; the menu shows it when it has come.
+    pub fn ask_jump(&mut self, id: &str) {
+        if id.is_empty() || !self.st.jump_asked.insert(id.to_string()) {
+            return;
+        }
+        let win = self.st.wins.iter().find(|w| self.st.owner.get(&w.hwnd).is_some_and(|o| o == id));
+        let app_id = win.and_then(|w| (!w.aumid.is_empty()).then(|| w.aumid.clone())).unwrap_or_else(|| if id.contains('!') { id.to_string() } else { String::new() });
+        let program = self.st.app(id).map(|a| a.target.clone()).filter(|t| !t.is_empty()).or_else(|| win.map(|w| w.exe.clone())).unwrap_or_else(|| id.to_string());
+        jobs::jump(&self.link, id.to_string(), app_id, program);
+    }
     fn timer(&mut self, secs: i64, focus: bool) {
         self.st.timer = Some(Timer { total: secs, ends: Instant::now() + Duration::from_secs(secs.max(1) as u64), paused: None, focus });
         self.cancel(Tick::Second);
@@ -581,7 +664,7 @@ impl App {
             a.dirty |= topic::EDIT;
         };
         match f {
-            Field::Search | Field::Filter | Field::Clips => {}
+            Field::Search | Field::Filter | Field::Clips | Field::Emoji => {}
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
                 // On another day's page a day has to be named only to mean a different one.
@@ -652,6 +735,23 @@ impl App {
                             c.ai.sources.push(from)
                         }
                     });
+                } else if !from.is_empty() {
+                    self.say(tr("There is no such file"), &from);
+                }
+            }
+            Field::CustomSource => {
+                let from = text.trim().trim_matches('"').to_string();
+                if from.starts_with("http://") {
+                    self.say(tr("Only addresses that start with https:// work"), "");
+                } else if from.starts_with("https://") || from.starts_with("cmd:") || std::path::Path::new(&from).is_file() {
+                    clear(self);
+                    self.set_field(None);
+                    self.set(|c| {
+                        if !c.feeds.custom.contains(&from) {
+                            c.feeds.custom.push(from)
+                        }
+                    });
+                    self.after(Tick::Limits, 0);
                 } else if !from.is_empty() {
                     self.say(tr("There is no such file"), &from);
                 }

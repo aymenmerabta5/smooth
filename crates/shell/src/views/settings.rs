@@ -192,6 +192,9 @@ pub fn island_name(i: Island) -> &'static str {
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
         Island::ShowDesktop => tr("Show desktop"),
+        Island::Battery => tr("Battery"),
+        Island::Desktops => tr("Desktops"),
+        Island::Custom => tr("My readings"),
     }
 }
 
@@ -209,6 +212,7 @@ fn rows(l: &mut List, p: Page) {
             l.pick(tr("Size"), "", picks!(cfg.general.size, general.size; tr("Small") => Size::Small, tr("Normal") => Size::Normal, tr("Large") => Size::Large, tr("Larger") => Size::Larger));
             l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, tr("24 h") => Clock::H24, tr("12 h") => Clock::H12));
             l.toggle(tr("Week starts on Monday"), "", cfg.general.week_starts_monday, |c| c.general.week_starts_monday ^= true);
+            l.toggle(tr("Touch"), tr("Bigger targets, and a long press opens the menu of an icon"), cfg.general.touch, |c| c.general.touch ^= true);
             l.section("Windows");
             l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
             l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
@@ -238,24 +242,93 @@ fn rows(l: &mut List, p: Page) {
             }
         }
         Page::Bar => {
+            let editing = st.editing_screen();
+            if st.monitors.len() > 1 {
+                l.section(tr("Screens"));
+                let mut screens: Vec<(String, bool, Act)> = vec![(tr("All screens").into(), st.bar_screen.is_empty(), Act::BarScreen(0))];
+                for (n, (_, name, _)) in st.monitors.iter().enumerate() {
+                    screens.push((format!("{} {}", tr("Screen"), n + 1), st.bar_screen == *name, Act::BarScreen(n + 1)));
+                }
+                l.choose(tr("Settings for"), tr("Each screen can have its own bar"), &screens);
+                if let Some(name) = &editing {
+                    let cur = cfg.bar.for_screen(name);
+                    let edge = |e: Edge| -> Change {
+                        let name = name.clone();
+                        Rc::new(move |c: &mut Config| c.bar.screen_mut(&name).edge = Some(e))
+                    };
+                    l.choose(
+                        tr("Place on the screen"),
+                        "",
+                        &[(tr("Bottom").into(), cur.edge == Edge::Bottom, Act::Set(edge(Edge::Bottom))), (tr("Top").into(), cur.edge == Edge::Top, Act::Set(edge(Edge::Top)))],
+                    );
+                    let hide = |h: Hide| -> Change {
+                        let name = name.clone();
+                        Rc::new(move |c: &mut Config| c.bar.screen_mut(&name).hide = Some(h))
+                    };
+                    l.choose(
+                        tr("Hide by itself"),
+                        tr("Touch the screen edge to bring it back"),
+                        &[
+                            (tr("Never").into(), cur.hide == Hide::Never, Act::Set(hide(Hide::Never))),
+                            (tr("When in the way").into(), cur.hide == Hide::Covered, Act::Set(hide(Hide::Covered))),
+                            (tr("Always").into(), cur.hide == Hide::Always, Act::Set(hide(Hide::Always))),
+                        ],
+                    );
+                }
+            }
             l.section(tr("Position"));
-            l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
+            if editing.is_none() {
+                l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
+            }
             l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
             if cfg.bar.all_screens {
+                if let Some(name) = &editing {
+                    let cur = cfg.bar.for_screen(name).apps_on;
+                    let apps_on = |v: AppsOn| -> Change {
+                        let name = name.clone();
+                        Rc::new(move |c: &mut Config| c.bar.screen_mut(&name).apps_on = Some(v))
+                    };
+                    l.choose(
+                        tr("Open apps"),
+                        tr("On the bar of each screen"),
+                        &[
+                            (tr("All").into(), cur == AppsOn::Everywhere, Act::Set(apps_on(AppsOn::Everywhere))),
+                            (tr("All on main").into(), cur == AppsOn::MainAndOwn, Act::Set(apps_on(AppsOn::MainAndOwn))),
+                            (tr("Only its own").into(), cur == AppsOn::Own, Act::Set(apps_on(AppsOn::Own))),
+                        ],
+                    );
+                } else {
+                    l.pick(
+                        tr("Open apps"),
+                        tr("On the bar of each screen"),
+                        picks!(cfg.bar.apps_on, bar.apps_on; tr("All") => AppsOn::Everywhere, tr("All on main") => AppsOn::MainAndOwn, tr("Only its own") => AppsOn::Own),
+                    );
+                }
+            }
+            if let Some(name) = &editing {
+                let on = cfg.bar.for_screen(name).floating_panels;
+                let name = name.clone();
+                l.switch(tr("Floating panels"), tr("Open panels without moving the icons on the bar"), on, Act::Set(Rc::new(move |c| c.bar.screen_mut(&name).floating_panels = Some(!on))));
+            } else {
+                l.toggle(tr("Floating panels"), tr("Open panels without moving the icons on the bar"), cfg.bar.floating_panels, |c| c.bar.floating_panels ^= true);
+            }
+            if editing.is_none() {
                 l.pick(
-                    tr("Open apps"),
-                    tr("On the bar of each screen"),
-                    picks!(cfg.bar.apps_on, bar.apps_on; tr("All") => AppsOn::Everywhere, tr("All on main") => AppsOn::MainAndOwn, tr("Only its own") => AppsOn::Own),
+                    tr("Hide by itself"),
+                    tr("Touch the screen edge to bring it back"),
+                    picks!(cfg.bar.hide, bar.hide; tr("Never") => Hide::Never, tr("When in the way") => Hide::Covered, tr("Always") => Hide::Always),
                 );
             }
-            l.toggle(tr("Floating panels"), tr("Open panels without moving the icons on the bar"), cfg.bar.floating_panels, |c| c.bar.floating_panels ^= true);
-            l.pick(
-                tr("Hide by itself"),
-                tr("Touch the screen edge to bring it back"),
-                picks!(cfg.bar.hide, bar.hide; tr("Never") => Hide::Never, tr("When in the way") => Hide::Covered, tr("Always") => Hide::Always),
-            );
-            match cfg.bar.hide {
-                Hide::Never => l.toggle(tr("Keep space for the bar"), tr("Maximised windows end above it"), cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true),
+            match editing.as_ref().map_or(cfg.bar.hide, |n| cfg.bar.for_screen(n).hide) {
+                Hide::Never => {
+                    if let Some(name) = &editing {
+                        let on = cfg.bar.for_screen(name).reserve_space;
+                        let name = name.clone();
+                        l.switch(tr("Keep space for the bar"), tr("Maximised windows end above it"), on, Act::Set(Rc::new(move |c| c.bar.screen_mut(&name).reserve_space = Some(!on))));
+                    } else {
+                        l.toggle(tr("Keep space for the bar"), tr("Maximised windows end above it"), cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true);
+                    }
+                }
                 Hide::Covered => l.note(tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume.")),
                 Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
             }
@@ -263,16 +336,36 @@ fn rows(l: &mut List, p: Page) {
             l.note(tr("Drag islands along the bar to arrange them."));
             l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
             for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray) {
-                let on = cfg.bar.order.contains(&i);
-                l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
+                let on = editing.as_ref().map_or_else(|| cfg.bar.order.contains(&i), |n| cfg.bar.for_screen(n).order.contains(&i));
+                let name = editing.clone();
+                l.switch(
+                    island_name(i),
+                    "",
+                    on,
+                    Act::Set(Rc::new(move |c| {
+                        if let Some(name) = &name {
+                            let mut order = c.bar.for_screen(name).order;
+                            if on {
+                                order.retain(|x| *x != i)
+                            } else if !order.contains(&i) {
+                                order.push(i)
+                            }
+                            c.bar.screen_mut(name).order = Some(order);
+                        } else if on {
+                            c.bar.order.retain(|x| *x != i)
+                        } else {
+                            c.bar.order.push(i)
+                        }
+                    })),
+                );
             }
-            if cfg.bar.order.contains(&Island::Disk) {
+            if editing.as_ref().map_or_else(|| cfg.bar.order.contains(&Island::Disk), |n| cfg.bar.for_screen(n).order.contains(&Island::Disk)) {
                 l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
             }
             l.section(tr("Apps"));
             l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), cfg.bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);
             if let Some(q) = l.row(tr("App icon size"), "", 250.0) {
-                let size = cfg.bar.icon_size;
+                let size = editing.as_ref().map_or(cfg.bar.icon_size, |n| cfg.bar.for_screen(n).icon_size);
                 let slider = rect(q.right() - 198.0, q.cy() - 14.0, 132.0, 28.0);
                 let range = Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN;
                 l.ui.slider(slider, (size - Bar::ICON_SIZE_MIN) / range, None, tr("App icon size"), Slide::IconSize);
@@ -285,6 +378,8 @@ fn rows(l: &mut List, p: Page) {
                 let k = id.clone();
                 l.button(&st.app_name(id), tr("Hidden from the bar"), tr("Show again"), Act::Set(Rc::new(move |c| c.bar.hidden_apps.retain(|x| *x != k))));
             }
+            l.section(tr("Windows"));
+            l.toggle(tr("Remember window places"), tr("A window returns where it was last time"), cfg.windows.remember_places, |c| c.windows.remember_places ^= true);
         }
         Page::Home => {
             l.section(tr("What the pill opens"));
@@ -350,6 +445,10 @@ fn rows(l: &mut List, p: Page) {
                 ("Win", tr("Start and search")),
                 ("Win + 1…9", tr("Open or switch to an app on the bar")),
                 ("Win + Shift + 1…9", tr("New window of that app")),
+                ("Win + Ctrl + 1…9", tr("The last window of that app")),
+                ("Win + Alt + 1…9", tr("Menu of that app, with its jump list")),
+                ("Win + Tab", tr("Desktops")),
+                ("Win + .", tr("Emoji")),
                 ("Win + A", tr("Quick settings")),
                 ("Win + N", tr("Notifications")),
                 ("Win + B", tr("Apps in the background")),
@@ -401,6 +500,19 @@ fn rows(l: &mut List, p: Page) {
             }
             l.field(tr("Something else"), tr("A JSON file or an https:// address"), Field::Limits, "C:\\…\\limits.json");
             l.button(tr("Example of such a file"), tr("Any program or script can write one"), tr("Copy"), Act::Copy(EXAMPLE.into()));
+            l.section(tr("My readings"));
+            for s in &cfg.feeds.custom {
+                let name = if let Some(cmd) = s.strip_prefix("cmd:") {
+                    cmd.to_string()
+                } else if s.starts_with("https://") {
+                    short_url(s)
+                } else {
+                    smooth_platform::util::file_stem(s)
+                };
+                let gone = s.clone();
+                l.button(&name, tr("Shown on the custom island"), tr("Remove"), Act::Set(Rc::new(move |c| c.feeds.custom.retain(|x| *x != gone))));
+            }
+            l.field(tr("Add a reading"), tr("A JSON file, an https:// address, or cmd: and a command"), Field::CustomSource, "cmd:…");
             if !st.accounts.is_empty() {
                 l.section(tr("Accounts"));
                 for (p, seat) in st.accounts.iter().zip(seats(&cfg.ai, &st.accounts)) {

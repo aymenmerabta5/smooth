@@ -71,6 +71,12 @@ pub enum Msg {
     Picked(Option<(Color, i32, i32, bool)>),
     /// The diagnostics file, once saved; `None` when saving failed.
     Diagnostics(Option<std::path::PathBuf>),
+    /// The jump list of this app, by its id.
+    Jump(String, Vec<os::jumplist::Group>),
+    /// What our own sources said.
+    Custom(Vec<smooth_core::custom::Reading>),
+    /// The words in a picture, when Windows could read any.
+    OcrText(Option<String>),
 }
 
 /// A way back to the interface's thread, which it wakes up.
@@ -510,6 +516,86 @@ fn codex(root: PathBuf, since: Option<i64>) -> Option<Plan> {
         f.read_to_end(&mut b).ok()?;
         Some(b)
     })
+}
+
+/// The jump list of an app, from the files Windows leaves behind.
+pub fn jump(link: &Link, id: String, app_id: String, program: String) {
+    let link = link.clone();
+    thread("jump list", move || {
+        link.send(Msg::Jump(id, os::jumplist::for_app(&app_id, &program)));
+    });
+}
+
+/// What our own sources say: a JSON file, an https address, or the output of a command.
+pub fn custom(link: &Link, sources: &[String]) {
+    let (link, sources) = (link.clone(), sources.to_vec());
+    thread("own readings", move || {
+        let mut out: Vec<smooth_core::custom::Reading> = vec![];
+        for s in &sources {
+            let fallback = if let Some(cmd) = s.strip_prefix("cmd:") {
+                cmd.split_whitespace().next().unwrap_or("cmd").to_string()
+            } else if s.starts_with("https://") {
+                s.trim_start_matches("https://").split('/').next().unwrap_or("").to_string()
+            } else {
+                smooth_platform::util::file_stem(s)
+            };
+            let text = if let Some(cmd) = s.strip_prefix("cmd:") {
+                run_source(cmd)
+            } else if s.starts_with("https://") {
+                fetched(s)
+            } else {
+                std::fs::read_to_string(s).unwrap_or_default()
+            };
+            out.extend(smooth_core::custom::parse(&text, &fallback));
+        }
+        link.send(Msg::Custom(out));
+    });
+}
+
+/// A command of one's own, given a few seconds to answer. It is fed on stdin, as a person
+/// would type it: through /C the quotes of a JSON text would come back escaped.
+fn run_source(cmd: &str) -> String {
+    use std::io::{Read, Write};
+    // /Q: no banner and no prompts in what comes back.
+    let spawned = std::process::Command::new("cmd").arg("/Q").stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn();
+    let Ok(mut child) = spawned else { return String::new() };
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(cmd.as_bytes());
+        let _ = stdin.write_all(b"\n");
+    }
+    // Drained as it comes: a command that says more than a pipe holds would otherwise wait
+    // for us while we wait for it, until the deadline kills the conversation.
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    if let Some(mut out) = child.stdout.take() {
+        std::thread::spawn(move || {
+            let mut text = String::new();
+            let _ = (&mut out).take(64 * 1024).read_to_string(&mut text);
+            let _ = tx.send(text);
+        });
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(25)),
+            _ => {
+                let _ = child.kill();
+                break;
+            }
+        }
+    }
+    // The reader ends with the pipe; a grandchild holding it open gets a short grace only,
+    // and its thread stays behind blocked on the read rather than holding this one up.
+    rx.recv_timeout(Duration::from_millis(500)).unwrap_or_default()
+}
+
+/// The words in a picture file.
+pub fn ocr(link: &Link, path: String) {
+    let link = link.clone();
+    thread("read text", move || {
+        let found = os::image::load(&path, 2200).ok().and_then(|p| os::ocr::recognize(&p));
+        link.send(Msg::OcrText(found));
+    });
 }
 
 /// `screens`: the ones that need a blurred picture, as id, x, y, width, height.

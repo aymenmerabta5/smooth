@@ -15,6 +15,14 @@ pub enum Key {
     Win,
     /// Win+1…9, counted from 0; with Shift: a new window.
     App(usize, bool),
+    /// Ctrl+Win+1…9: the last window of that app that was in front, or the next.
+    AppLast(usize),
+    /// Alt+Win+1…9: the menu of that app, with its jump list.
+    AppMenu(usize),
+    /// Win+.: the emoji picker.
+    Emoji,
+    /// Win+Tab: our desktops, instead of the Task View of Windows.
+    Desktops,
     Quick,
     /// Win+N: the notifications in the home panel.
     Notifications,
@@ -44,6 +52,8 @@ pub static ALT_TAB: AtomicBool = AtomicBool::new(false);
 pub static VOLUME: AtomicBool = AtomicBool::new(false);
 pub static CLIPS: AtomicBool = AtomicBool::new(false);
 pub static NOTES: AtomicBool = AtomicBool::new(false);
+/// Set by the shell once Windows answers about its desktops. Until then Win+Tab stays with Windows.
+pub static DESKTOPS: AtomicBool = AtomicBool::new(false);
 /// Set by the shell while the window switcher is open.
 pub static SWITCHING: AtomicBool = AtomicBool::new(false);
 static THREAD: AtomicU32 = AtomicU32::new(0);
@@ -114,6 +124,7 @@ struct On {
     volume: bool,
     clips: bool,
     notes: bool,
+    desktops: bool,
     switching: bool,
     /// Windows refuses the keys we would slip in. Some games see to that, even while they are minimised. Then the only
     /// way to keep its Start menu closed is not to tell it about Win at all.
@@ -270,6 +281,14 @@ impl Machine {
                 self.kept = true;
                 return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(Key::Sound) };
             }
+            if ctrl && !self.alt && !self.shift && on.win && (0x31..=0x39).contains(&vk) {
+                self.kept = true;
+                return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(Key::AppLast(vk as usize - 0x31)) };
+            }
+            if self.alt && !ctrl && !self.shift && on.win && (0x31..=0x39).contains(&vk) {
+                self.kept = true;
+                return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(Key::AppMenu(vk as usize - 0x31)) };
+            }
             if !self.alt && !ctrl {
                 let k = match vk {
                     0x56 if on.clips && !self.shift => Some(Key::Clips),
@@ -280,6 +299,8 @@ impl Machine {
                     0x4E if on.notes && !self.shift => Some(Key::Notifications),
                     // Win+Shift+S is a screenshot and stays with Windows.
                     0x53 | 0x51 if !self.shift => Some(Key::Search),
+                    0xBE if !self.shift => Some(Key::Emoji),
+                    0x09 if !self.shift && on.desktops => Some(Key::Desktops),
                     _ => None,
                 };
                 if let Some(k) = k {
@@ -352,6 +373,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     volume: VOLUME.load(Relaxed),
                     clips: CLIPS.load(Relaxed),
                     notes: NOTES.load(Relaxed),
+                    desktops: DESKTOPS.load(Relaxed),
                     switching: SWITCHING.load(Relaxed),
                     // Tried out before it matters: once Windows has seen Win it is too late.
                     deaf: down && matches!(VIRTUAL_KEY(k.vkCode as u16), VK_LWIN | VK_RWIN) && !mask_key(),
@@ -436,7 +458,7 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const ALL: On = On { win_only: false, win: true, alt_tab: true, volume: true, clips: true, notes: true, switching: false, deaf: false };
+    const ALL: On = On { win_only: false, win: true, alt_tab: true, volume: true, clips: true, notes: true, desktops: true, switching: false, deaf: false };
     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
         keys.iter().map(|k| m.step(k.0, k.1, on, 0, false)).collect()
     }
@@ -459,7 +481,7 @@ mod tests {
     }
     #[test]
     fn game_mode_keeps_win_combinations_native() {
-        let on = On { win_only: true, win: false, alt_tab: false, volume: false, clips: false, notes: false, switching: false, deaf: false };
+        let on = On { win_only: true, win: false, alt_tab: false, volume: false, clips: false, notes: false, desktops: false, switching: false, deaf: false };
         for win in [LWIN, VK_RWIN.0] {
             let press = [(win, true), (win, false)];
             assert_eq!(run(&mut Machine::default(), &on, &press)[1], Verdict { swallow: false, mask: true, key: Some(Key::Win) });
@@ -508,7 +530,7 @@ mod tests {
     #[test]
     fn game_switcher_works_with_or_without_start() {
         for win_only in [false, true] {
-            let on = On { win_only, win: false, alt_tab: true, volume: false, clips: false, notes: false, switching: false, deaf: false };
+            let on = On { win_only, win: false, alt_tab: true, volume: false, clips: false, notes: false, desktops: false, switching: false, deaf: false };
             let mut m = Machine::default();
             let start = run(&mut m, &on, &[(ALT, true), (TAB, true)]);
             assert_eq!(start[1], Verdict { swallow: true, mask: false, key: Some(Key::Switch(false)) });
@@ -525,6 +547,30 @@ mod tests {
         assert_eq!(v[1], Verdict { swallow: true, mask: true, key: Some(Key::App(2, false)) });
         assert_eq!(v[2], Verdict { swallow: true, ..Default::default() }, "holding the key does not repeat");
         assert_eq!(v[4], Verdict { swallow: false, mask: true, key: None }, "start must not open afterwards");
+    }
+    #[test]
+    fn numbered_apps_with_ctrl_alt_and_the_new_ones() {
+        const CTRL: u16 = VK_LCONTROL.0;
+        let v = run(&mut Machine::default(), &ALL, &[(CTRL, true), (LWIN, true), (0x32, true), (0x32, false), (LWIN, false), (CTRL, false)]);
+        assert_eq!(v[2].key, Some(Key::AppLast(1)));
+        assert!(v[2].swallow);
+        let v = run(&mut Machine::default(), &ALL, &[(ALT, true), (LWIN, true), (0x33, true), (0x33, false), (LWIN, false), (ALT, false)]);
+        assert_eq!(v[2].key, Some(Key::AppMenu(2)));
+        let v = run(&mut Machine::default(), &ALL, &[(LWIN, true), (0xBE, true), (0xBE, false), (LWIN, false)]);
+        assert_eq!(v[1].key, Some(Key::Emoji));
+        let v = run(&mut Machine::default(), &ALL, &[(LWIN, true), (TAB, true), (TAB, false), (LWIN, false)]);
+        assert_eq!(v[1].key, Some(Key::Desktops));
+        // Where Windows has no desktops to show, Win+Tab stays with Windows.
+        let v = run(&mut Machine::default(), &On { desktops: false, ..ALL }, &[(LWIN, true), (TAB, true), (TAB, false), (LWIN, false)]);
+        assert!(v.iter().all(|v| *v == Verdict::default()));
+        // With our keys off, all of them stay with Windows.
+        for keys in [
+            &[(CTRL, true), (LWIN, true), (0x32, true), (0x32, false), (LWIN, false)][..],
+            &[(LWIN, true), (0xBE, true), (0xBE, false), (LWIN, false)][..],
+            &[(LWIN, true), (TAB, true), (TAB, false), (LWIN, false)][..],
+        ] {
+            assert!(run(&mut Machine::default(), &On { win: false, win_only: true, ..ALL }, keys).iter().all(|v| *v == Verdict::default()));
+        }
     }
     #[test]
     fn win_n_opens_notifications() {

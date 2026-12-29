@@ -52,6 +52,40 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 // The way to them without a mouse to hover with.
                 v.push(i(g::APPS, tr("All windows"), Act::Windows(id.clone())));
             }
+            // What this app offers, and what it opened lately.
+            if let Some(groups) = st.jumps.get(id) {
+                for g in groups {
+                    v.push(None);
+                    let head = match &g.head {
+                        smooth_platform::jumplist::Head::Tasks => None,
+                        smooth_platform::jumplist::Head::Custom(name) => Some(name.clone()),
+                        smooth_platform::jumplist::Head::Frequent => Some(tr("Frequent").into()),
+                        smooth_platform::jumplist::Head::Recent => Some(tr("Recent").into()),
+                    };
+                    if let Some(h) = head {
+                        v.push(Some(Item { glyph: QUESTION, label: h, act: Act::None, bad: false }));
+                    }
+                    for it in &g.items {
+                        v.push(i(g::WINDOW, &it.title, Act::JumpLaunch(id.clone(), it.target.clone(), it.args.clone())));
+                    }
+                }
+            }
+            if open && st.desktops.len() > 1 {
+                if let Some(w) = st.windows_on(id, monitor).first() {
+                    let here = st.win_desktop.get(&w.hwnd).cloned().unwrap_or_default();
+                    let mut moved = false;
+                    for (n, d) in st.desktops.iter().enumerate() {
+                        if d.same(&here) {
+                            continue;
+                        }
+                        if !moved {
+                            v.push(None);
+                            moved = true;
+                        }
+                        v.push(i(g::WINDOW, &tr("Move to {}").replace("{}", &d.label(n + 1)), Act::MoveToDesktop(w.hwnd, d.id.clone())));
+                    }
+                }
+            }
             v.push(None);
             v.push(if t.is_some_and(|t| t.pinned) { i(g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.clone())) } else { i(g::PIN, tr("Pin to the bar"), Act::Pin(id.clone())) });
             v.push(if st.cfg.bar.icons.contains_key(id) { i(g::RESTART, tr("Original icon"), Act::ResetIcon(id.clone())) } else { i(g::PICTURE, tr("Change icon…"), Act::ChooseIcon(id.clone())) });
@@ -70,6 +104,23 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             let [run, pins, gone] = search::with_app(st, id);
             let mut v = vec![i(g::WINDOW, tr("Open"), Act::Launch(id.clone()))];
             v.extend(run.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
+            if let Some(groups) = st.jumps.get(id) {
+                for g in groups {
+                    v.push(None);
+                    let head = match &g.head {
+                        smooth_platform::jumplist::Head::Tasks => None,
+                        smooth_platform::jumplist::Head::Custom(name) => Some(name.clone()),
+                        smooth_platform::jumplist::Head::Frequent => Some(tr("Frequent").into()),
+                        smooth_platform::jumplist::Head::Recent => Some(tr("Recent").into()),
+                    };
+                    if let Some(h) = head {
+                        v.push(Some(Item { glyph: QUESTION, label: h, act: Act::None, bad: false }));
+                    }
+                    for it in &g.items {
+                        v.push(i(g::WINDOW, &it.title, Act::JumpLaunch(id.clone(), it.target.clone(), it.args.clone())));
+                    }
+                }
+            }
             v.push(None);
             v.extend(pins.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
             if !gone.is_empty() {
@@ -145,9 +196,12 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                     }
                 }
                 StashKind::Text(_) if x.link().is_some() => v.extend(x.link().map(|l| i(g::GLOBE, tr("Open link"), Act::Url(l.into())))),
-                StashKind::Image(p) => {
-                    v.extend([i(g::WINDOW, tr("Open"), Act::Url(p.clone())), i(g::EDIT, tr("Draw on it"), Act::Edit(p.clone())), i(g::FOLDER, tr("Show in folder"), Act::Reveal(p.clone()))])
-                }
+                StashKind::Image(p) => v.extend([
+                    i(g::WINDOW, tr("Open"), Act::Url(p.clone())),
+                    i(g::TEXT, tr("Copy text"), Act::OcrText(p.clone())),
+                    i(g::EDIT, tr("Draw on it"), Act::Edit(p.clone())),
+                    i(g::FOLDER, tr("Show in folder"), Act::Reveal(p.clone())),
+                ]),
                 _ => {}
             }
             if v.last().is_some_and(|l| l.is_some()) {
