@@ -953,3 +953,6 @@ Auto = 自動
 Minimize = 最小化
 Windows is waiting for your permission = Windows があなたの許可を待っています
 Click to open the prompt = クリックしてプロンプトを開く
+Diagnostics = 診断
+Diagnostics saved = 診断を保存しました
+Version, settings and recent crashes in one text file, for a bug report = バージョン、設定、最近のクラッシュを1つのテキストファイルに、バグ報告用に

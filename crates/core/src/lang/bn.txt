@@ -953,3 +953,6 @@ Every app = প্রতিটি অ্যাপ
 Minimize = মিনিমাইজ
 Windows is waiting for your permission = Windows আপনার অনুমতির জন্য অপেক্ষা করছে
 Click to open the prompt = প্রম্পটটি খুলতে ক্লিক করুন
+Diagnostics = ডায়াগনস্টিক
+Diagnostics saved = ডায়াগনস্টিক সংরক্ষণ করা হয়েছে
+Version, settings and recent crashes in one text file, for a bug report = বাগ রিপোর্টের জন্য একটি টেক্সট ফাইলে সংস্করণ, সেটিংস এবং সাম্প্রতিক ক্র্যাশ

@@ -955,3 +955,6 @@ Every app = Kaikki sovellukset
 Minimize = Pienennä
 Windows is waiting for your permission = Windows odottaa lupaasi
 Click to open the prompt = Avaa kehote napsauttamalla
+Diagnostics = Diagnostiikka
+Diagnostics saved = Diagnostiikka tallennettu
+Version, settings and recent crashes in one text file, for a bug report = Versio, asetukset ja viimeisimmät kaatumiset yhdessä tekstitiedostossa, vikailmoitusta varten

@@ -956,3 +956,6 @@ Every app = Visos programos
 Minimize = Sumažinti
 Windows is waiting for your permission = „Windows“ laukia jūsų leidimo
 Click to open the prompt = Spustelėkite, kad atidarytumėte raginimą
+Diagnostics = Diagnostika
+Diagnostics saved = Diagnostika išsaugota
+Version, settings and recent crashes in one text file, for a bug report = Versija, nustatymai ir naujausi strigimai viename tekstiniame faile, klaidų ataskaitai

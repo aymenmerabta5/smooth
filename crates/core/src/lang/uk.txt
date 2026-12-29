@@ -955,3 +955,6 @@ Every app = Усі
 Minimize = Згорнути
 Windows is waiting for your permission = Windows чекає вашого дозволу
 Click to open the prompt = Клацніть, щоб відкрити запит
+Diagnostics = Діагностика
+Diagnostics saved = Діагностику збережено
+Version, settings and recent crashes in one text file, for a bug report = Версія, налаштування та нещодавні збої в одному текстовому файлі, для звіту про помилку

@@ -950,3 +950,6 @@ Auto = Auto
 Minimize = Minimalizovat
 Windows is waiting for your permission = Windows čeká na vaše povolení
 Click to open the prompt = Kliknutím otevřete výzvu
+Diagnostics = Diagnostika
+Diagnostics saved = Diagnostika uložena
+Version, settings and recent crashes in one text file, for a bug report = Verze, nastavení a nedávné pády v jednom textovém souboru, pro hlášení chyb

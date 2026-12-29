@@ -952,3 +952,6 @@ Every app = Toate aplicațiile
 Minimize = Minimizează
 Windows is waiting for your permission = Windows așteaptă permisiunea ta
 Click to open the prompt = Faceți clic pentru a deschide solicitarea
+Diagnostics = Diagnosticare
+Diagnostics saved = Diagnosticare salvată
+Version, settings and recent crashes in one text file, for a bug report = Versiune, setări și blocări recente într-un singur fișier text, pentru un raport de eroare

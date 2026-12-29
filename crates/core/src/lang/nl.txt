@@ -955,3 +955,6 @@ Every app = Elke app
 Minimize = Minimaliseren
 Windows is waiting for your permission = Windows wacht op uw toestemming
 Click to open the prompt = Klik om de melding te openen
+Diagnostics = Diagnostiek
+Diagnostics saved = Diagnostiek opgeslagen
+Version, settings and recent crashes in one text file, for a bug report = Versie, instellingen en recente crashes in één tekstbestand, voor een bugrapport

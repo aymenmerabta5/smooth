@@ -953,3 +953,6 @@ Every app = Semua aplikasi
 Minimize = Minimalkan
 Windows is waiting for your permission = Windows menunggu izin Anda
 Click to open the prompt = Klik untuk membuka prompt
+Diagnostics = Diagnostik
+Diagnostics saved = Diagnostik disimpan
+Version, settings and recent crashes in one text file, for a bug report = Versi, setelan, dan crash terbaru dalam satu file teks, untuk laporan bug

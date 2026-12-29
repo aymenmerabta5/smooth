@@ -955,3 +955,6 @@ Every app = Әр қолданба
 Minimize = Кішірейту
 Windows is waiting for your permission = Windows сіздің рұқсатыңызды күтіп тұр
 Click to open the prompt = Сұрауды ашу үшін басыңыз
+Diagnostics = Диагностика
+Diagnostics saved = Диагностика сақталды
+Version, settings and recent crashes in one text file, for a bug report = Нұсқа, параметрлер және соңғы істен шығулар бір мәтіндік файлда, қате туралы хабарлау үшін

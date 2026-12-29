@@ -956,3 +956,6 @@ Every app = Vse aplikacije
 Minimize = Minimiraj
 Windows is waiting for your permission = Windows čaka vaše dovoljenje
 Click to open the prompt = Kliknite za odprtje poziva
+Diagnostics = Diagnostika
+Diagnostics saved = Diagnostika shranjena
+Version, settings and recent crashes in one text file, for a bug report = Različica, nastavitve in nedavni zrušitve v eni besedilni datoteki, za poročilo o napaki

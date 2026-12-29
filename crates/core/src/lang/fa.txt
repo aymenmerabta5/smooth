@@ -959,3 +959,6 @@ Auto = خودکار
 Minimize = کوچک‌کردن
 Windows is waiting for your permission = ویندوز منتظر اجازهٔ شما است
 Click to open the prompt = برای گشودن درخواست کلیک کنید
+Diagnostics = عیب‌یابی
+Diagnostics saved = عیب‌یابی ذخیره شد
+Version, settings and recent crashes in one text file, for a bug report = نسخه، تنظیمات و خرابی‌های اخیر در یک فایل متنی، برای گزارش اشکال

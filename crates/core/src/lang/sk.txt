@@ -956,3 +956,6 @@ Every app = Každá aplikácia
 Minimize = Minimalizovať
 Windows is waiting for your permission = Systém Windows čaká na vaše povolenie
 Click to open the prompt = Kliknutím otvoríte výzvu
+Diagnostics = Diagnostika
+Diagnostics saved = Diagnostika uložená
+Version, settings and recent crashes in one text file, for a bug report = Verzia, nastavenia a nedávne pády v jednom textovom súbore, na nahlasovanie chýb

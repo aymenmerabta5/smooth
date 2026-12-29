@@ -956,3 +956,6 @@ Every app = Visas lietotnes
 Minimize = Samazināt
 Windows is waiting for your permission = Windows gaida jūsu atļauju
 Click to open the prompt = Noklikšķiniet, lai atvērtu uzaicinājumu
+Diagnostics = Diagnostika
+Diagnostics saved = Diagnostika saglabāta
+Version, settings and recent crashes in one text file, for a bug report = Versija, iestatījumi un jaunākās avārijas vienā teksta failā, lai ziņotu par kļūdu

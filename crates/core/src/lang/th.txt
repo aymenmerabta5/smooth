@@ -955,3 +955,6 @@ Every app = ทุกแอป
 Minimize = ย่อเล็กสุด
 Windows is waiting for your permission = Windows กำลังรอการอนุญาตจากคุณ
 Click to open the prompt = คลิกเพื่อเปิดข้อความแจ้ง
+Diagnostics = การวินิจฉัย
+Diagnostics saved = บันทึกการวินิจฉัยแล้ว
+Version, settings and recent crashes in one text file, for a bug report = เวอร์ชัน การตั้งค่า และเหตุขัดข้องล่าสุดในไฟล์ข้อความเดียว สำหรับรายงานข้อผิดพลาด

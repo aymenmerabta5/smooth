@@ -957,3 +957,6 @@ Every app = Всички приложения
 Minimize = Минимизирай
 Windows is waiting for your permission = Windows чака вашето разрешение
 Click to open the prompt = Кликнете, за да отворите подкана
+Diagnostics = Диагностика
+Diagnostics saved = Диагностиката е запазена
+Version, settings and recent crashes in one text file, for a bug report = Версия, настройки и скорошни сривове в един текстов файл, за доклад за грешка

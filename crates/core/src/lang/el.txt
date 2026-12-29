@@ -954,3 +954,6 @@ Every app = Όλες οι εφαρμογές
 Minimize = Ελαχιστοποίηση
 Windows is waiting for your permission = Τα Windows περιμένουν την άδειά σας
 Click to open the prompt = Κάντε κλικ για να ανοίξετε την προτροπή
+Diagnostics = Διαγνωστικά
+Diagnostics saved = Τα διαγνωστικά αποθηκεύτηκαν
+Version, settings and recent crashes in one text file, for a bug report = Έκδοση, ρυθμίσεις και πρόσφατες καταρρεύσεις σε ένα αρχείο κειμένου, για αναφορά σφάλματος

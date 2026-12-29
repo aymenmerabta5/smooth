@@ -953,3 +953,6 @@ Auto = 自動
 Minimize = 最小化
 Windows is waiting for your permission = Windows 正在等待您的許可
 Click to open the prompt = 按一下以開啟提示
+Diagnostics = 診斷
+Diagnostics saved = 診斷已儲存
+Version, settings and recent crashes in one text file, for a bug report = 版本、設定和最近的當機都在一個文字檔中，供錯誤回報用

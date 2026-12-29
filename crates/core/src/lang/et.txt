@@ -954,3 +954,6 @@ Every app = Kõik rakendused
 Minimize = Minimeeri
 Windows is waiting for your permission = Windows ootab teie luba
 Click to open the prompt = Klõpsake viipa avamiseks
+Diagnostics = Diagnostika
+Diagnostics saved = Diagnostika salvestatud
+Version, settings and recent crashes in one text file, for a bug report = Versioon, sätted ja hiljutised krahhid ühes tekstifailis veateate jaoks

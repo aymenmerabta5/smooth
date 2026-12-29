@@ -951,3 +951,6 @@ Auto = Auto
 Minimize = Kis méret
 Windows is waiting for your permission = A Windows az engedélyére vár
 Click to open the prompt = Kattintson a kérés megnyitásához
+Diagnostics = Diagnosztika
+Diagnostics saved = Diagnosztika mentve
+Version, settings and recent crashes in one text file, for a bug report = Verzió, beállítások és legutóbbi összeomlások egy szövegfájlban, hibajelentéshez

@@ -954,3 +954,6 @@ Every app = Alle apps
 Minimize = Minimer
 Windows is waiting for your permission = Windows venter på din tilladelse
 Click to open the prompt = Klik for at åbne prompten
+Diagnostics = Diagnostik
+Diagnostics saved = Diagnostik gemt
+Version, settings and recent crashes in one text file, for a bug report = Version, indstillinger og nylige nedbrud i én tekstfil, til en fejlrapport

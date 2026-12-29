@@ -958,3 +958,6 @@ Every app = Totes
 Minimize = Minimitza
 Windows is waiting for your permission = Windows espera el teu permís
 Click to open the prompt = Fes clic per obrir la sol·licitud
+Diagnostics = Diagnòstic
+Diagnostics saved = Diagnòstic desat
+Version, settings and recent crashes in one text file, for a bug report = Versió, opcions i errors recents en un fitxer de text, per a un informe

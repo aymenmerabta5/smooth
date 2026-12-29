@@ -956,3 +956,6 @@ Auto = Auto
 Minimize = Réduire
 Windows is waiting for your permission = Windows attend votre autorisation
 Click to open the prompt = Cliquez pour ouvrir l’invite
+Diagnostics = Diagnostic
+Diagnostics saved = Diagnostic enregistré
+Version, settings and recent crashes in one text file, for a bug report = Version, réglages et plantages récents dans un seul fichier texte, pour un rapport de bug

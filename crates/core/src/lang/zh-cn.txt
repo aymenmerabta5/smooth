@@ -953,3 +953,6 @@ Auto = 自动
 Minimize = 最小化
 Windows is waiting for your permission = Windows 正在等待您的许可
 Click to open the prompt = 单击打开提示
+Diagnostics = 诊断
+Diagnostics saved = 诊断已保存
+Version, settings and recent crashes in one text file, for a bug report = 版本、设置和最近的崩溃都在一个文本文件中，可用于错误报告
