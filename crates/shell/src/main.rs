@@ -114,11 +114,26 @@ fn run(trial: bool) {
         before(p);
         panicked()
     }));
-    if let Err(e) = app::start(how) {
+    // Starting can fail because the machine is still waking up (no graphics device yet, no
+    // display). That must not be the end of it: try again a few times first.
+    let mut last = None;
+    for attempt in 0..6 {
+        match app::start(how) {
+            Ok(()) => return,
+            Err(e) => {
+                last = Some(e);
+                if attempt < 5 {
+                    taskbar::give_back(PATIENCE);
+                    std::thread::sleep(Duration::from_secs(3));
+                }
+            }
+        }
+    }
+    if let Some(e) = last {
         taskbar::give_back(PATIENCE);
         install::failed(&e);
-        std::process::exit(1);
     }
+    std::process::exit(1);
 }
 
 /// Ends what cannot go on, without going back up the stack: the code for that would be a third of the program.
