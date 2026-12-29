@@ -382,10 +382,17 @@ impl App {
         }
         a.look();
         a.windows();
-        a.build()?;
-        // take_over reserves space after asking Explorer to hide its bar. Reserving it
-        // in build would queue a strip helper per screen ahead of that request.
-        a.take_over();
+        // Not fatal: at boot the graphics may not be ready yet, and a bar that fails to build
+        // once must not be gone until the next logon. The display tick builds it again, and
+        // start_over takes over once it stands.
+        if a.build().is_ok() {
+            // take_over reserves space after asking Explorer to hide its bar. Reserving it
+            // in build would queue a strip helper per screen ahead of that request.
+            a.take_over();
+        } else {
+            a.failed = 1;
+            a.after(Tick::Display, 2000);
+        }
         // Everything else arrives while the bar is already there.
         wins::watch(a.link.post(Msg::Windows));
         os::privacy::watch(a.link.post(Msg::InUse));
@@ -1389,11 +1396,9 @@ impl App {
         self.grab = crate::input::Grab::None;
         self.gfx.recover();
         if self.build().is_ok() {
-            if self.failed >= GIVE_BACK {
-                self.take_over();
-            } else {
-                self.reserve();
-            }
+            // Every time: a bar that stands must also be the one in charge, also when it
+            // took a few tries to stand at all.
+            self.take_over();
             self.failed = 0;
         } else {
             self.after(Tick::Display, 2000);

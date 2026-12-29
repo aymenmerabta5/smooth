@@ -111,16 +111,28 @@ fn run(trial: bool) {
         let _ = std::fs::write(util::data_dir().join("crash.txt"), text);
         before(p);
     }));
-    match std::panic::catch_unwind(|| app::start(how)) {
-        Ok(Ok(())) => {}
-        Ok(Err(e)) => {
-            taskbar::give_back(PATIENCE);
-            install::failed(&e);
-            std::process::exit(1);
-        }
-        Err(_) => {
-            taskbar::give_back(PATIENCE);
-            std::process::exit(guard::PANIC as i32);
+    // Starting can fail because the machine is still waking up (no graphics device yet, no
+    // display). That must not be the end of it: try again a few times first.
+    let mut last = None;
+    for attempt in 0..6 {
+        match std::panic::catch_unwind(|| app::start(how)) {
+            Ok(Ok(())) => return,
+            Ok(Err(e)) => {
+                last = Some(e);
+                if attempt < 5 {
+                    taskbar::give_back(PATIENCE);
+                    std::thread::sleep(std::time::Duration::from_secs(3));
+                }
+            }
+            Err(_) => {
+                taskbar::give_back(PATIENCE);
+                std::process::exit(guard::PANIC as i32);
+            }
         }
     }
+    if let Some(e) = last {
+        taskbar::give_back(PATIENCE);
+        install::failed(&e);
+    }
+    std::process::exit(1);
 }
