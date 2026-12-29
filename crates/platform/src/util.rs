@@ -422,6 +422,12 @@ pub fn open(target: &str) -> bool {
 }
 pub fn run(target: &str, args: &str, admin: bool) -> bool {
     let dir = std::path::Path::new(target).parent().filter(|p| p.is_dir()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    // An elevated Smooth hands its rights to anything it opens; a plain program keeps the
+    // desktop's. Anything that is not a program file keeps the shell's own way of opening it.
+    let exe = plain_program(target);
+    if !admin && exe.is_some() && elevated() && run_plain(exe.as_ref().unwrap(), args, &dir) {
+        return true;
+    }
     unsafe {
         // Asked without a window of ours in front, Windows takes it for something in the background, and its question
         // waits minimized on the taskbar that is out of sight.
@@ -430,6 +436,118 @@ pub fn run(target: &str, args: &str, admin: bool) -> bool {
         r.0 as isize > 32
     }
 }
+/// The file to start plainly, when `target` is a program: itself, or, named bare, the one of
+/// Windows with that name.
+fn plain_program(target: &str) -> Option<String> {
+    let exe = |p: &str| {
+        let p = Path::new(p);
+        p.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+    };
+    if exe(target) {
+        Some(target.to_string())
+    } else if !target.contains(['\\', '/']) {
+        let p = system(target);
+        exe(&p).then_some(p)
+    } else {
+        None
+    }
+}
+/// Whether this process runs as administrator. Unlike `wins::elevated`, unknown does not count:
+/// there a wrong yes only keeps the old launch behavior, while that one guards the clipboard.
+pub fn elevated() -> bool {
+    use windows::Win32::Security::*;
+    unsafe {
+        let mut t = HANDLE::default();
+        let mut e = TOKEN_ELEVATION::default();
+        let mut n = 0;
+        let ok = OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut t).is_ok()
+            && GetTokenInformation(t, TokenElevation, Some(&mut e as *mut _ as _), size_of::<TOKEN_ELEVATION>() as u32, &mut n).is_ok();
+        let _ = CloseHandle(t);
+        ok && e.TokenIsElevated != 0
+    }
+}
+
+/// Start a program with the rights of the desktop shell instead of ours. Only sound when we run
+/// higher than it does: an elevated Smooth must not hand its elevation to every program it opens.
+fn run_plain(target: &str, args: &str, dir: &str) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::Win32::Security::*;
+    unsafe {
+        let mut pid = 0;
+        GetWindowThreadProcessId(GetShellWindow(), Some(&mut pid));
+        let proc = OpenProcess(PROCESS_QUERY_INFORMATION, false, pid).ok().filter(|h| !h.is_invalid());
+        let Some(proc) = proc else { return false };
+        let mut tok = HANDLE::default();
+        let opened = OpenProcessToken(proc, TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT | TOKEN_ADJUST_SESSIONID, &mut tok).is_ok();
+        let _ = CloseHandle(proc);
+        if !opened {
+            return false;
+        }
+        let mut dup = HANDLE::default();
+        let access = TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_QUERY | TOKEN_ADJUST_DEFAULT | TOKEN_ADJUST_SESSIONID;
+        if DuplicateTokenEx(tok, access, None, SecurityImpersonation, TokenPrimary, &mut dup).is_err() {
+            let _ = CloseHandle(tok);
+            return false;
+        }
+        let _ = CloseHandle(tok);
+        // Down to the shell's rights, whatever they may be today. The label and its SID share one
+        // allocation, the SID right behind the struct, as token buffers are laid out.
+        let mut sid = vec![0u32; 17]; // SECURITY_MAX_SID_SIZE bytes, word-aligned
+        let sid_src = PSID(sid.as_mut_ptr() as *mut _);
+        let mut sid_len = (sid.len() * 4) as u32;
+        if CreateWellKnownSid(WinMediumLabelSid, None, Some(sid_src), &mut sid_len).is_err() {
+            let _ = CloseHandle(dup);
+            return false;
+        }
+        let head = size_of::<TOKEN_MANDATORY_LABEL>();
+        let total = head + sid_len as usize;
+        let mut buf = vec![0usize; total.div_ceil(8)];
+        let base = buf.as_mut_ptr() as *mut u8;
+        // SE_GROUP_INTEGRITY_ENABLED, as an integrity label carries.
+        let label = TOKEN_MANDATORY_LABEL { Label: SID_AND_ATTRIBUTES { Sid: PSID(base.add(head) as *mut _), Attributes: 0x20 } };
+        std::ptr::write(base as *mut TOKEN_MANDATORY_LABEL, label);
+        std::ptr::copy_nonoverlapping(sid.as_ptr() as *const u8, base.add(head), sid_len as usize);
+        if SetTokenInformation(dup, TokenIntegrityLevel, base as *const _, total as u32).is_err() {
+            let _ = CloseHandle(dup);
+            return false;
+        }
+        let line = if args.is_empty() { format!("\"{target}\"") } else { format!("\"{target}\" {args}") };
+        let mut cmd: Vec<u16> = line.encode_utf16().chain([0]).collect();
+        let mut env: Vec<u16> = vec![];
+        for (k, v) in std::env::vars_os() {
+            env.extend(k.as_os_str().encode_wide());
+            env.push('=' as u16);
+            env.extend(v.as_os_str().encode_wide());
+            env.push(0);
+        }
+        env.push(0);
+        let cwd = HSTRING::from(dir);
+        let si = STARTUPINFOW { cb: size_of::<STARTUPINFOW>() as u32, ..Default::default() };
+        let mut pi = PROCESS_INFORMATION::default();
+        let at = if dir.is_empty() { PCWSTR::null() } else { PCWSTR(cwd.as_ptr()) };
+        let done = CreateProcessAsUserW(
+            Some(dup),
+            PCWSTR::null(),
+            Some(PWSTR(cmd.as_mut_ptr())),
+            None,
+            None,
+            false,
+            CREATE_UNICODE_ENVIRONMENT | CREATE_BREAKAWAY_FROM_JOB,
+            Some(env.as_ptr() as _),
+            at,
+            &si,
+            &mut pi,
+        )
+        .is_ok();
+        if done {
+            let _ = CloseHandle(pi.hProcess);
+            let _ = CloseHandle(pi.hThread);
+        }
+        let _ = CloseHandle(dup);
+        done
+    }
+}
+
 /// Open a file with the program that changes such files.
 pub fn edit(path: &str) -> bool {
     unsafe { ShellExecuteW(None, w!("edit"), &HSTRING::from(path), None, None, SW_SHOWNORMAL).0 as isize > 32 }
@@ -757,6 +875,20 @@ mod tests {
     fn knows_the_language_of_windows() {
         let name = super::ui_language();
         assert!(name.len() >= 2 && name.is_ascii(), "{name}");
+    }
+    #[test]
+    fn only_a_plain_program_is_started_plainly() {
+        assert_eq!(super::plain_program("cmd.exe"), Some(super::system("cmd.exe")), "bare, as Windows has it");
+        assert_eq!(super::plain_program("no-such-program-smooth.exe"), None);
+        let cmd = super::system("cmd.exe");
+        assert_eq!(super::plain_program(&cmd), Some(cmd.clone()));
+        assert_eq!(super::plain_program(&cmd.replace("cmd.exe", "cmd.com")), None, "not a program CreateProcessAsUser starts");
+        assert_eq!(super::plain_program("ms-settings:"), None);
+    }
+    #[test]
+    fn our_own_elevation_is_asked_strictly() {
+        let pid = std::process::id();
+        assert_eq!(super::elevated(), crate::wins::elevated(pid), "both ask the token, and here asking works");
     }
     #[test]
     fn programs_of_windows_are_where_they_should_be() {
