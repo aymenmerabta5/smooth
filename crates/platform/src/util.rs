@@ -734,6 +734,47 @@ pub fn user_name() -> String {
     std::env::var("USERNAME").unwrap_or_default()
 }
 
+/// One text file to attach to a bug report: versions, settings with private fields kept out,
+/// and the last crash if there was one. Window titles are left out on purpose.
+pub fn diagnostics() -> String {
+    diagnostics_in(&data_dir())
+}
+fn diagnostics_in(dir: &std::path::Path) -> String {
+    let mut out = String::new();
+    out.push_str(&format!("{} {} diagnostics\n", smooth_core::APP, env!("CARGO_PKG_VERSION")));
+    out.push_str(&format!("generated (unix): {}\nexecutable: {}\ndata folder: {}\n", now(), std::env::current_exe().map_or_else(|_| "?".into(), |p| p.display().to_string()), dir.display()));
+    let nt = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+    out.push_str(&format!("windows: {} (build {})\n", reg_text(HKEY_LOCAL_MACHINE, nt, "ProductName").unwrap_or_default(), reg_text(HKEY_LOCAL_MACHINE, nt, "CurrentBuildNumber").unwrap_or_default()));
+    out.push_str(&format!("elevated: {}, architecture: {}\n", elevated(), std::env::consts::ARCH));
+    out.push_str(&format!("taskbar hidden by Smooth: {}\n", crate::taskbar::hidden()));
+    out.push_str(&format!("start with Windows: {}\n", reg_text(HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", smooth_core::APP).unwrap_or_else(|| "(not set)".into())));
+    out.push_str(&format!("screens: {}\n", monitors().iter().map(|m| format!("{} {}x{} @{:.2}x{}", m.name, m.w, m.h, m.scale, if m.primary { ", main" } else { "" })).collect::<Vec<_>>().join("; ")));
+    // By field, not by line: arrays spill over many lines in TOML, secrets included.
+    let mut cfg = smooth_core::config::Config::load(&dir.join("config.toml"));
+    cfg.feeds.calendars.clear();
+    cfg.ai.sources.clear();
+    cfg.ai.accounts.clear();
+    cfg.feeds.github.clear();
+    cfg.weather.town = None;
+    cfg.general.name.clear();
+    out.push_str("\n--- config.toml (private fields cleared) ---\n");
+    out.push_str(&cfg.text().unwrap_or_default());
+    out.push('\n');
+    if let Ok(crash) = std::fs::read_to_string(dir.join("crash.txt")) {
+        out.push_str("\n--- crash.txt ---\n");
+        let all: Vec<char> = crash.chars().collect();
+        let tail: String = all.iter().skip(all.len().saturating_sub(4000)).collect();
+        out.push_str(&tail);
+        out.push('\n');
+    }
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        let mut files: Vec<String> = rd.flatten().filter_map(|e| Some(format!("{} ({} bytes)", e.file_name().to_string_lossy(), e.metadata().ok()?.len()))).collect();
+        files.sort();
+        out.push_str(&format!("\ndata folder files: {}\n", files.join(", ")));
+    }
+    out
+}
+
 /// The picture of the account, if one was ever chosen. Windows keeps it as files of several sizes.
 pub fn account_picture() -> Option<String> {
     let key = format!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\AccountPicture\Users\{}", own_sid()?);
@@ -875,6 +916,21 @@ mod tests {
     fn knows_the_language_of_windows() {
         let name = super::ui_language();
         assert!(name.len() >= 2 && name.is_ascii(), "{name}");
+    }
+    #[test]
+    fn diagnostics_keeps_private_fields_out() {
+        let dir = std::env::temp_dir().join(format!("smooth-diagnostics-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("config.toml"), "[feeds]\ncalendars = [\"https://secret.example/feed?token=abc123\"]\ngithub = \"ghp_secret999\"\n[ai]\nsources = [\"C:\\\\secret\\\\usage.json\"]\n[weather]\ntown = { name = \"Secret Town\", region = \"Hidden\", lat = 1.0, lon = 2.0 }\n[general]\nname = \"Secret Name\"\n").unwrap();
+        std::fs::write(dir.join("crash.txt"), "boom\n").unwrap();
+        let out = super::diagnostics_in(&dir);
+        assert!(out.contains("diagnostics\n"), "{out}");
+        assert!(out.contains("boom"), "the last crash is in: {out}");
+        for secret in ["secret.example", "abc123", "ghp_secret999", "Secret Town", "Secret Name", "usage.json"] {
+            assert!(!out.contains(secret), "{secret} leaked: {out}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
     #[test]
     fn only_a_plain_program_is_started_plainly() {
