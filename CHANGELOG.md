@@ -3,6 +3,22 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Unreleased
+
+### New
+
+- Virtual desktops are Smooth's own now: Win+Tab opens them as cards with the windows on each. Click a card to go there, drag a window onto another card to move it there, drag an app icon there to move all its windows, and make new desktops or take them away from the same panel. The desktops can also stand on the bar as dots that switch when clicked.
+- An app menu now carries its jump list: the tasks the app offers, what is pinned to it, and what it opened lately. Win+Alt+1…9 opens the menu of an app on the bar, Win+Ctrl+1…9 goes to the last window of it that was in front.
+- Each screen can have its own bar: under Settings → Bar → Screens choose a screen and give it its own islands, place and hiding. Dragging islands on a screen that has its own bar changes only that one.
+- Windows are put back where they were last time. Turn it off under Settings → Bar.
+- Files dropped on an app's icon open in that app. A window preview dropped at the edge of a screen takes that half of it.
+- Pictures can be read: “Copy text” on a screenshot or a copied picture puts the words in it on the clipboard, read here on this computer.
+- The custom island shows readings of your own, from a JSON file, an https address, or a command (`cmd:…`), next to the AI limits under Settings → AI limits.
+- Win+. opens an emoji picker; picking puts the sign where you were writing.
+- Touch mode (Settings → General) makes the targets bigger and a long press opens an icon's menu, like a right click. Quick settings gained a keyboard tile for the on-screen keyboard.
+- A battery island shows the charge, charging and the time left. Quiet time and a running focus timer show themselves in the pill and on the status island. Window previews can minimize a window, and the switcher gained a close button on each tile.
+- A window can be moved to another desktop from its app's menu.
+
 ## 0.6.0
 
 ### New
