@@ -954,3 +954,5 @@ km/h = km/h
 Auto = Auto
 Every app = Vse aplikacije
 Minimize = Minimiraj
+Windows is waiting for your permission = Windows čaka vaše dovoljenje
+Click to open the prompt = Kliknite za odprtje poziva

@@ -954,3 +954,5 @@ km/h = km/h
 Auto = Auto
 Every app = Visas lietotnes
 Minimize = Samazināt
+Windows is waiting for your permission = Windows gaida jūsu atļauju
+Click to open the prompt = Noklikšķiniet, lai atvērtu uzaicinājumu

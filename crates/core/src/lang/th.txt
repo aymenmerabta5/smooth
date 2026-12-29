@@ -953,3 +953,5 @@ km/h = กม./ชม.
 Auto = อัตโนมัติ
 Every app = ทุกแอป
 Minimize = ย่อเล็กสุด
+Windows is waiting for your permission = Windows กำลังรอการอนุญาตจากคุณ
+Click to open the prompt = คลิกเพื่อเปิดข้อความแจ้ง

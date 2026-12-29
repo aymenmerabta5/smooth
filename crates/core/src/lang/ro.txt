@@ -950,3 +950,5 @@ km/h = km/h
 Auto = Auto
 Every app = Toate aplicațiile
 Minimize = Minimizează
+Windows is waiting for your permission = Windows așteaptă permisiunea ta
+Click to open the prompt = Faceți clic pentru a deschide solicitarea

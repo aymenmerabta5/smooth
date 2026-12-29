@@ -954,3 +954,5 @@ km/h = km/h
 Auto = Auto
 Every app = Každá aplikácia
 Minimize = Minimalizovať
+Windows is waiting for your permission = Systém Windows čaká na vaše povolenie
+Click to open the prompt = Kliknutím otvoríte výzvu

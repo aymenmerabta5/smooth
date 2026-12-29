@@ -956,3 +956,5 @@ km/h = km/h
 Auto = Auto
 Every app = Totes
 Minimize = Minimitza
+Windows is waiting for your permission = Windows espera el teu permís
+Click to open the prompt = Fes clic per obrir la sol·licitud

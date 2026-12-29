@@ -953,3 +953,5 @@ km/h = km/u
 Auto = Auto
 Every app = Elke app
 Minimize = Minimaliseren
+Windows is waiting for your permission = Windows wacht op uw toestemming
+Click to open the prompt = Klik om de melding te openen

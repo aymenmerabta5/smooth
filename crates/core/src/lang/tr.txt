@@ -952,3 +952,5 @@ km/h = km/h
 20 s = 20 sn
 Auto = Otomatik
 Minimize = Simge durumuna küçült
+Windows is waiting for your permission = Windows izninizi bekliyor
+Click to open the prompt = İstemi açmak için tıklayın

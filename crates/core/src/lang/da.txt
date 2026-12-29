@@ -952,3 +952,5 @@ km/h = km/t
 Auto = Auto
 Every app = Alle apps
 Minimize = Minimer
+Windows is waiting for your permission = Windows venter på din tilladelse
+Click to open the prompt = Klik for at åbne prompten

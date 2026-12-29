@@ -955,3 +955,5 @@ km/h = км/ч
 Auto = Авто
 Every app = Всички приложения
 Minimize = Минимизирай
+Windows is waiting for your permission = Windows чака вашето разрешение
+Click to open the prompt = Кликнете, за да отворите подкана

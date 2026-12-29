@@ -953,3 +953,5 @@ km/h = км/сағ
 Auto = Авто
 Every app = Әр қолданба
 Minimize = Кішірейту
+Windows is waiting for your permission = Windows сіздің рұқсатыңызды күтіп тұр
+Click to open the prompt = Сұрауды ашу үшін басыңыз

@@ -952,3 +952,5 @@ km/h = km/h
 Auto = Auto
 Every app = Kõik rakendused
 Minimize = Minimeeri
+Windows is waiting for your permission = Windows ootab teie luba
+Click to open the prompt = Klõpsake viipa avamiseks

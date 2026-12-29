@@ -951,3 +951,5 @@ km/h = কিমি/ঘ
 Auto = অটো
 Every app = প্রতিটি অ্যাপ
 Minimize = মিনিমাইজ
+Windows is waiting for your permission = Windows আপনার অনুমতির জন্য অপেক্ষা করছে
+Click to open the prompt = প্রম্পটটি খুলতে ক্লিক করুন

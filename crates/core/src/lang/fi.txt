@@ -953,3 +953,5 @@ km/h = km/h
 Auto = Auto
 Every app = Kaikki sovellukset
 Minimize = Pienennä
+Windows is waiting for your permission = Windows odottaa lupaasi
+Click to open the prompt = Avaa kehote napsauttamalla

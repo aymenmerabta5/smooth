@@ -953,3 +953,5 @@ km/h = km/h
 20 s = 20 giây
 Auto = Tự động
 Minimize = Thu nhỏ
+Windows is waiting for your permission = Windows đang chờ quyền của bạn
+Click to open the prompt = Nhấp để mở lời nhắc

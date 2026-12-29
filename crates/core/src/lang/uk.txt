@@ -953,3 +953,5 @@ km/h = км/год
 Auto = Авто
 Every app = Усі
 Minimize = Згорнути
+Windows is waiting for your permission = Windows чекає вашого дозволу
+Click to open the prompt = Клацніть, щоб відкрити запит

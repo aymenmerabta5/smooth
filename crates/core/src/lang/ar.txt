@@ -957,3 +957,5 @@ km/h = كم/س
 20 s = 20 ث
 Auto = تلقائي
 Minimize = تصغير
+Windows is waiting for your permission = Windows في انتظار إذنك
+Click to open the prompt = انقر لفتح المطالبة

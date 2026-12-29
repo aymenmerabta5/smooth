@@ -949,3 +949,5 @@ km/h = km/h
 20 s = 20 mp
 Auto = Auto
 Minimize = Kis méret
+Windows is waiting for your permission = A Windows az engedélyére vár
+Click to open the prompt = Kattintson a kérés megnyitásához

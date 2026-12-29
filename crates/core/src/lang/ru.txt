@@ -949,3 +949,5 @@ km/h = км/ч
 20 s = 20 с
 Auto = Авто
 Minimize = Свернуть
+Windows is waiting for your permission = Windows ждёт вашего разрешения
+Click to open the prompt = Нажмите, чтобы открыть запрос
